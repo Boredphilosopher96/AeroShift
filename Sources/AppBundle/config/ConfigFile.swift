@@ -5,8 +5,7 @@ let configDotfileName = ".aeroshift.toml"
 let legacyAerospaceConfigDotfileName = ".aerospace.toml"
 
 func findCustomConfigUrl() -> ConfigFile {
-    let xdgConfigHome = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].map { URL(filePath: $0) }
-        ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/")
+    let xdgConfigHome = defaultXdgConfigHome()
     let home = FileManager.default.homeDirectoryForCurrentUser
     return resolveCustomConfigUrl(
         explicitConfigLocation: serverArgs.configLocation,
@@ -15,6 +14,11 @@ func findCustomConfigUrl() -> ConfigFile {
     ) { candidate in
         FileManager.default.fileExists(atPath: candidate.path)
     }
+}
+
+func defaultXdgConfigHome() -> URL {
+    ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].map { URL(filePath: $0) }
+        ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/")
 }
 
 func resolveCustomConfigUrl(
@@ -27,10 +31,10 @@ func resolveCustomConfigUrl(
         return .file(URL(filePath: explicitConfigLocation))
     }
 
+    let initialConfigUrl = initialAeroshiftConfigUrl(xdgConfigHome: xdgConfigHome)
     let aeroshiftCandidates = [
-        initialAeroshiftConfigUrl(home: home),
+        initialConfigUrl,
         home.appending(path: configDotfileName),
-        xdgConfigHome.appending(path: "aeroshift").appending(path: "aeroshift.toml"),
     ].filter(fileExists)
 
     if !aeroshiftCandidates.isEmpty {
@@ -46,11 +50,11 @@ func resolveCustomConfigUrl(
         return aerospaceCandidates.singleOrNil().map(ConfigFile.file) ?? .ambiguousConfigError(aerospaceCandidates)
     }
 
-    return .noCustomConfigExists(initialAeroshiftConfigUrl(home: home))
+    return .noCustomConfigExists(initialConfigUrl)
 }
 
-func initialAeroshiftConfigUrl(home: URL) -> URL {
-    home.appending(path: ".config").appending(path: configDotfileName)
+func initialAeroshiftConfigUrl(xdgConfigHome: URL) -> URL {
+    xdgConfigHome.appending(path: "aeroshift").appending(path: "aeroshift.toml")
 }
 
 func createInitialConfigFile(at target: URL, from source: URL = defaultConfigUrl) -> Result<Void, String> {
