@@ -31,21 +31,9 @@ func retryTransientAxFailures<T>(
 func checkAccessibilityPermissions() {
     let options = [axTrustedCheckOptionPrompt: true]
     if !AXIsProcessTrustedWithOptions(options as CFDictionary) {
+        resetAccessibility() // Because macOS doesn't reset it for us when the app signature changes...
         terminateApp()
     }
-    // Trusted by bundle ID, but AX API might be disabled if code signing identity changed
-    // (macOS doesn't reset stale trust for us when the signature changes)
-    if !isAccessibilityApiWorking() {
-        resetAccessibility()
-        terminateApp()
-    }
-}
-
-private func isAccessibilityApiWorking() -> Bool {
-    let systemWide = AXUIElementCreateSystemWide()
-    var value: CFTypeRef?
-    let result = AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &value)
-    return result != .apiDisabled
 }
 
 private func resetAccessibility() {
