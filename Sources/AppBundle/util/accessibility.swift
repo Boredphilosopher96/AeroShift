@@ -46,6 +46,9 @@ func checkAccessibilityPermissions() {
         resetAccessibility()  // synchronous — clears stale entry before the prompt fires
     }
     _ = AXIsProcessTrustedWithOptions([axTrustedCheckOptionPrompt: true] as CFDictionary)
+    // Give macOS time to process the XPC request to open System Preferences before we exit.
+    // LSUIElement apps that exit immediately may have the open-SysPrefs request silently dropped.
+    Thread.sleep(forTimeInterval: 0.5)
     terminateApp()
 }
 
