@@ -78,6 +78,23 @@ final class ConfigFileTest: XCTestCase {
         assertEquals(resolved.urlOrNil?.path, "/tmp/xdg/aerospace/aerospace.toml")
     }
 
+    func testLegacyDotfileConfigPathIsStillFound() {
+        let home = URL(filePath: "/tmp/home")
+        let xdg = URL(filePath: "/tmp/xdg")
+        let existing: Set<String> = [
+            "/tmp/home/.config/.aeroshift.toml",
+        ]
+
+        let resolved = resolveCustomConfigUrl(
+            explicitConfigLocation: nil,
+            home: home,
+            xdgConfigHome: xdg,
+            fileExists: { existing.contains($0.path) },
+        )
+
+        assertEquals(resolved.urlOrNil?.path, "/tmp/home/.config/.aeroshift.toml")
+    }
+
     func testMultipleAeroshiftConfigsAreAmbiguous() {
         let home = URL(filePath: "/tmp/home")
         let xdg = URL(filePath: "/tmp/xdg")

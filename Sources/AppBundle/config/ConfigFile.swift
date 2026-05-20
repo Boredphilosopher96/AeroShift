@@ -32,8 +32,10 @@ func resolveCustomConfigUrl(
     }
 
     let initialConfigUrl = initialAeroshiftConfigUrl(xdgConfigHome: xdgConfigHome)
+    let legacyDotfileConfig = home.appending(path: ".config").appending(path: configDotfileName)
     let aeroshiftCandidates = [
         initialConfigUrl,
+        legacyDotfileConfig,
         home.appending(path: configDotfileName),
     ].filter(fileExists)
 
