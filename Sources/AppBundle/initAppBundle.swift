@@ -45,7 +45,10 @@ import Foundation
         } catch is CancellationError {
             // Task was cancelled during startup — this is expected when the app terminates early
         } catch {
-            die("Aeroshift startup failed unexpectedly: \(error)")
+            // Use fatalError directly: die() semaphore-waits for window cleanup, but calling
+            // it from the main actor deadlocks (main thread blocked, @MainActor hop never fires).
+            // There are no managed windows at startup, so cleanup is a no-op anyway.
+            fatalError("Aeroshift startup failed unexpectedly: \(error)")
         }
     }
 }
