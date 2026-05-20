@@ -4,42 +4,48 @@ import Foundation
 
 @MainActor public func initAppBundle() {
     Task {
-        initTerminationHandler()
-        unsafe _isCli = false
-        initServerArgs()
-        if isDebug {
-            await toggleReleaseServerIfDebug(.off)
-            interceptTermination(SIGINT)
-            interceptTermination(SIGTERM)
-        }
-        if try await !reloadConfig() {
-            var out = ""
-            check(
-                try await reloadConfig(forceConfigUrl: defaultConfigUrl, stdout: &out),
-                """
-                Can't load default config. Your installation is probably corrupted.
-                Please don't modify \(defaultConfigUrl.description.singleQuoted)
+        do {
+            initTerminationHandler()
+            unsafe _isCli = false
+            initServerArgs()
+            if isDebug {
+                await toggleReleaseServerIfDebug(.off)
+                interceptTermination(SIGINT)
+                interceptTermination(SIGTERM)
+            }
+            if try await !reloadConfig() {
+                var out = ""
+                check(
+                    try await reloadConfig(forceConfigUrl: defaultConfigUrl, stdout: &out),
+                    """
+                    Can't load default config. Your installation is probably corrupted.
+                    Please don't modify \(defaultConfigUrl.description.singleQuoted)
 
-                \(out)
-                """,
+                    \(out)
+                    """,
+                )
+            }
+
+            checkAccessibilityPermissions()
+            startUnixSocketServer()
+            GlobalObserver.initObserver()
+            Workspace.garbageCollectUnusedWorkspaces() // init workspaces
+            _ = Workspace.all.first?.focusWorkspace()
+            await runHeavyCompleteRefreshSession(
+                .startup,
+                // It's important for the first initialization to be non cancellable
+                // to make sure that isStartup propagates // to all places
+                cancellable: false,
+                layoutWorkspaces: false,
             )
-        }
-
-        checkAccessibilityPermissions()
-        startUnixSocketServer()
-        GlobalObserver.initObserver()
-        Workspace.garbageCollectUnusedWorkspaces() // init workspaces
-        _ = Workspace.all.first?.focusWorkspace()
-        await runHeavyCompleteRefreshSession(
-            .startup,
-            // It's important for the first initialization to be non cancellable
-            // to make sure that isStartup propagates // to all places
-            cancellable: false,
-            layoutWorkspaces: false,
-        )
-        try await runLightSession(.startup, .forceRun) {
-            smartLayoutAtStartup()
-            _ = try await config.afterStartupCommand.runCmdSeq(.defaultEnv, .emptyStdin)
+            try await runLightSession(.startup, .forceRun) {
+                smartLayoutAtStartup()
+                _ = try await config.afterStartupCommand.runCmdSeq(.defaultEnv, .emptyStdin)
+            }
+        } catch is CancellationError {
+            // Task was cancelled during startup — this is expected when the app terminates early
+        } catch {
+            die("Aeroshift startup failed unexpectedly: \(error)")
         }
     }
 }

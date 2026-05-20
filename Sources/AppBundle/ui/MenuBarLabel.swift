@@ -30,11 +30,12 @@ struct MenuBarLabel: View {
                 // Using scale: 1 results in a blurry image for unknown reasons
                 case let cgImage?: Image(cgImage, scale: 2, label: Text(viewModel.trayText))
 
-                // In case image can't be rendered fallback to plain text
-                case nil: Text(viewModel.trayText)
+                // In case image can't be rendered fallback to plain text; use app name as placeholder
+                // when trayText is empty (i.e. before workspaces have been initialised)
+                case nil: Text(viewModel.trayText.isEmpty ? aeroshiftAppName : viewModel.trayText)
             }
         } else { // macOS 13 and lower
-            Text(viewModel.trayText)
+            Text(viewModel.trayText.isEmpty ? aeroshiftAppName : viewModel.trayText)
         }
     }
 
