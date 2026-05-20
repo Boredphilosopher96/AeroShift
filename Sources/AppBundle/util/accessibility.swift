@@ -27,17 +27,54 @@ func retryTransientAxFailures<T>(
     return result
 }
 
+private let trustedBinaryMtimeKey = "aeroshift.trustedBinaryMtime"
+
 @MainActor
 func checkAccessibilityPermissions() {
-    let options = [axTrustedCheckOptionPrompt: true]
-    if !AXIsProcessTrustedWithOptions(options as CFDictionary) {
-        resetAccessibility() // Because macOS doesn't reset it for us when the app signature changes...
-        terminateApp()
+    if AXIsProcessTrusted() {
+        saveCurrentBinaryMtime()
+        return
     }
+    // App is not trusted. Before prompting, check if a stale TCC entry needs clearing.
+    //
+    // Ad-hoc signing keys each TCC grant to the binary hash. After an update the hash changes,
+    // leaving a stale entry that silently blocks re-prompting. Reset only when the binary
+    // actually changed since we were last trusted — this prevents unnecessary resets on every
+    // launch. We reset BEFORE calling AXIsProcessTrustedWithOptions so the app is always
+    // visible in System Preferences after the reset.
+    if binaryChangedSinceLastTrustedRun() {
+        resetAccessibility()  // synchronous — clears stale entry before the prompt fires
+    }
+    _ = AXIsProcessTrustedWithOptions([axTrustedCheckOptionPrompt: true] as CFDictionary)
+    terminateApp()
+}
+
+private func saveCurrentBinaryMtime() {
+    guard let mtime = executableMtime() else { return }
+    UserDefaults.standard.set(mtime, forKey: trustedBinaryMtimeKey)
+}
+
+private func binaryChangedSinceLastTrustedRun() -> Bool {
+    let saved = UserDefaults.standard.double(forKey: trustedBinaryMtimeKey)
+    guard saved != 0 else { return false }  // never been trusted — no stale entry to clear
+    guard let current = executableMtime() else { return false }
+    return current != saved
+}
+
+private func executableMtime() -> Double? {
+    guard let url = Bundle.main.executableURL,
+          let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+          let date = attrs[.modificationDate] as? Date
+    else { return nil }
+    return date.timeIntervalSince1970
 }
 
 private func resetAccessibility() {
-    _ = try? Process.run(URL(filePath: "/usr/bin/tccutil"), arguments: ["reset", "Accessibility", aeroshiftAppId])
+    let p = Process()
+    p.executableURL = URL(filePath: "/usr/bin/tccutil")
+    p.arguments = ["reset", "Accessibility", aeroshiftAppId]
+    try? p.run()
+    p.waitUntilExit()  // wait so TCC is clean before AXIsProcessTrustedWithOptions prompts
 }
 
 protocol ReadableAttr: Sendable {
