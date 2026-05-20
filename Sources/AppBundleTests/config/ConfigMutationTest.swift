@@ -118,6 +118,21 @@ final class ConfigMutationTest: XCTestCase {
         assertEquals(parseConfig(updated).errors, [])
     }
 
+    func testCommandRefusesToUpdateBundledDefaultConfig() async throws {
+        setUpWorkspacesForTests()
+        configUrl = defaultConfigUrl
+        let window = TestWindow.new(
+            id: 1,
+            app: TestApp(rawAppBundleId: "com.example.Focus"),
+            parent: Workspace.get(byName: "1").rootTilingContainer,
+        )
+        _ = window.focusWindow()
+
+        let result = try await parseCommand("assign-focused-app-to-workspace W").cmdOrDie.run(.defaultEnv, .emptyStdin)
+
+        assertEquals(result.exitCode.rawValue, 2)
+    }
+
     func testCommandRejectsInvalidWorkspaceName() {
         assertEquals(parseCommand("assign-focused-app-to-workspace next").errorOrNil, "ERROR: 'next' is a reserved workspace name")
     }

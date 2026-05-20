@@ -64,15 +64,5 @@ private func prepareWritableConfigFile() -> Result<URL, String> {
         return .success(configUrl)
     }
 
-    let fallbackConfig = FileManager.default.homeDirectoryForCurrentUser.appending(path: configDotfileName)
-    if FileManager.default.fileExists(atPath: fallbackConfig.path) {
-        return .success(fallbackConfig)
-    }
-
-    do {
-        try FileManager.default.copyItem(at: defaultConfigUrl, to: fallbackConfig)
-        return .success(fallbackConfig)
-    } catch {
-        return .failure("Failed to create \(fallbackConfig.path) from the default config: \(error.localizedDescription)")
-    }
+    return .failure("Refusing to update bundled default config. Reload Aeroshift with a writable config first.")
 }

@@ -21,7 +21,7 @@ final class ConfigFileTest: XCTestCase {
         let home = URL(filePath: "/tmp/home")
         let xdg = URL(filePath: "/tmp/xdg")
         let existing: Set<String> = [
-            "/tmp/home/.config/.aeroshift.toml",
+            "/tmp/xdg/aeroshift/aeroshift.toml",
             "/tmp/home/.aerospace.toml",
         ]
 
@@ -32,7 +32,7 @@ final class ConfigFileTest: XCTestCase {
             fileExists: { existing.contains($0.path) },
         )
 
-        assertEquals(resolved.urlOrNil?.path, "/tmp/home/.config/.aeroshift.toml")
+        assertEquals(resolved.urlOrNil?.path, "/tmp/xdg/aeroshift/aeroshift.toml")
     }
 
     func testInitialConfigPathIsReturnedWhenNoCustomConfigExists() {
@@ -48,7 +48,7 @@ final class ConfigFileTest: XCTestCase {
             return XCTFail("Expected missing config")
         }
 
-        assertEquals(initialConfigUrl.path, "/tmp/home/.config/.aeroshift.toml")
+        assertEquals(initialConfigUrl.path, "/tmp/xdg/aeroshift/aeroshift.toml")
     }
 
     func testCreateInitialConfigFileCopiesDefaultIntoParentDirectory() throws {
@@ -56,7 +56,7 @@ final class ConfigFileTest: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let source = root.appending(path: "default-config.toml")
-        let target = root.appending(path: ".config").appending(path: ".aeroshift.toml")
+        let target = root.appending(path: ".config").appending(path: "aeroshift").appending(path: "aeroshift.toml")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try "config-version = 2\n".write(to: source, atomically: true, encoding: .utf8)
 
@@ -78,12 +78,29 @@ final class ConfigFileTest: XCTestCase {
         assertEquals(resolved.urlOrNil?.path, "/tmp/xdg/aerospace/aerospace.toml")
     }
 
-    func testMultipleAeroshiftConfigsAreAmbiguous() {
+    func testLegacyDotfileConfigPathIsStillFound() {
         let home = URL(filePath: "/tmp/home")
         let xdg = URL(filePath: "/tmp/xdg")
         let existing: Set<String> = [
             "/tmp/home/.config/.aeroshift.toml",
+        ]
+
+        let resolved = resolveCustomConfigUrl(
+            explicitConfigLocation: nil,
+            home: home,
+            xdgConfigHome: xdg,
+            fileExists: { existing.contains($0.path) },
+        )
+
+        assertEquals(resolved.urlOrNil?.path, "/tmp/home/.config/.aeroshift.toml")
+    }
+
+    func testMultipleAeroshiftConfigsAreAmbiguous() {
+        let home = URL(filePath: "/tmp/home")
+        let xdg = URL(filePath: "/tmp/xdg")
+        let existing: Set<String> = [
             "/tmp/home/.aeroshift.toml",
+            "/tmp/xdg/aeroshift/aeroshift.toml",
             "/tmp/home/.aerospace.toml",
         ]
 
@@ -96,7 +113,7 @@ final class ConfigFileTest: XCTestCase {
             return XCTFail("Expected ambiguity")
         }
 
-        assertEquals(candidates.map(\.path), ["/tmp/home/.config/.aeroshift.toml", "/tmp/home/.aeroshift.toml"])
+        assertEquals(candidates.map(\.path), ["/tmp/xdg/aeroshift/aeroshift.toml", "/tmp/home/.aeroshift.toml"])
     }
 
     func testMultipleAerospaceFallbackConfigsAreAmbiguousOnlyWithoutAeroshiftConfig() {

@@ -66,9 +66,8 @@ xattr -d com.apple.quarantine /Applications/Aeroshift.app
 
 Aeroshift first tries to find the custom config in AeroShift locations:
 
-. `~/.config/.aeroshift.toml`
-. `~/.aeroshift.toml`
 . `+${XDG_CONFIG_HOME}/aeroshift/aeroshift.toml+`
+. `~/.aeroshift.toml`
 (environment variable `XDG_CONFIG_HOME` fallbacks to `~/.config` if the variable is not presented)
 
 If no AeroShift config exists, Aeroshift falls back to upstream AeroSpace config locations:
@@ -96,7 +95,7 @@ See https://toml.io/en/v1.0.0[TOML spec for more info]
 The default config is part of the documentation, it contains all trivial configuration keys with comments.
 Please read the default config!
 Non-trivial configuration options are mentioned further in this guide.
-If no custom config is found, Aeroshift will create `~/.config/.aeroshift.toml` from the bundled default config and load it.
+If no custom config is found, Aeroshift will create `+${XDG_CONFIG_HOME}/aeroshift/aeroshift.toml+` from the bundled default config and load it.
 
 If the key is omitted in the custom config, it falls back to the value in the default config, unless it's stated otherwise for the specific keys. Namely:
 
@@ -111,8 +110,8 @@ You can bootstrap your custom config by copying the default config from the app 
 
 [source,shell]
 ----
-mkdir -p ~/.config
-cp /Applications/Aeroshift.app/Contents/Resources/default-config.toml ~/.config/.aeroshift.toml
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/aeroshift"
+cp /Applications/Aeroshift.app/Contents/Resources/default-config.toml "${XDG_CONFIG_HOME:-$HOME/.config}/aeroshift/aeroshift.toml"
 ----
 
 link:config-examples/default-config.toml[Download default-config.toml]
