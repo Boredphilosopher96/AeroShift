@@ -3,15 +3,17 @@ cd "$(dirname "$0")"
 source ./script/setup.sh
 
 rebuild=1
+allow_dirty=0
 while test $# -gt 0; do
     case $1 in
         --dont-rebuild) rebuild=0; shift ;;
+        --allow-dirty) allow_dirty=1; shift ;;
         *) echo "Unknown option $1"; exit 1 ;;
     esac
 done
 
 if test $rebuild == 1; then
-    ./build-release.sh
+    ./build-release.sh $([ $allow_dirty == 1 ] && echo --allow-dirty)
 fi
 
 PATH="$PATH:$(brew --prefix)/bin"

@@ -31,42 +31,22 @@ private let trustedBinaryMtimeKey = "aeroshift.trustedBinaryMtime"
 
 @MainActor
 func checkAccessibilityPermissions() {
-    if AXIsProcessTrusted() {
-        saveCurrentBinaryMtime()
-        return
-    }
-    // App is not trusted. Before prompting, check if a stale TCC entry needs clearing.
-    //
-    // Ad-hoc signing keys each TCC grant to the binary hash. After an update the hash changes,
-    // leaving a stale entry that silently blocks re-prompting. Reset only when the binary
-    // actually changed since we were last trusted — this prevents unnecessary resets on every
-    // launch. We reset BEFORE calling AXIsProcessTrustedWithOptions so the app is always
-    // visible in System Preferences after the reset.
-    if binaryChangedSinceLastTrustedRun() {
-        resetAccessibility()  // synchronous — clears stale entry before the prompt fires
-    }
+    if AXIsProcessTrusted() { return }
+    // Always reset before prompting. Ad-hoc signing ties each TCC grant to the binary hash,
+    // so after any update (or if an old instance left a stale grant for a different hash),
+    // the user sees an entry that appears granted but isn't for the current binary. Resetting
+    // first clears that confusion — the fresh entry created by AXIsProcessTrustedWithOptions
+    // will be for the correct binary. Since we check AXIsProcessTrusted() above first, this
+    // reset only runs when the app is genuinely not trusted and cannot function.
+    resetAccessibility()
     _ = AXIsProcessTrustedWithOptions([axTrustedCheckOptionPrompt: true] as CFDictionary)
-    terminateApp()
-}
-
-private func saveCurrentBinaryMtime() {
-    guard let mtime = executableMtime() else { return }
-    UserDefaults.standard.set(mtime, forKey: trustedBinaryMtimeKey)
-}
-
-private func binaryChangedSinceLastTrustedRun() -> Bool {
-    let saved = UserDefaults.standard.double(forKey: trustedBinaryMtimeKey)
-    guard saved != 0 else { return false }  // never been trusted — no stale entry to clear
-    guard let current = executableMtime() else { return false }
-    return current != saved
-}
-
-private func executableMtime() -> Double? {
-    guard let url = Bundle.main.executableURL,
-          let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-          let date = attrs[.modificationDate] as? Date
-    else { return nil }
-    return date.timeIntervalSince1970
+    // Brief wait for tccd to open System Preferences. The TCC entry persists after we exit
+    // so the user can grant permission and then restart the app.
+    // Use Darwin.exit directly — skipping NSApp.terminate avoids the deadlock where
+    // applicationShouldTerminate returns .terminateLater and SwiftUI atexit handlers
+    // then block waiting for the main queue (which this sleep holds).
+    Thread.sleep(forTimeInterval: 0.5)
+    Darwin.exit(EXIT_SUCCESS)
 }
 
 private func resetAccessibility() {
@@ -74,7 +54,7 @@ private func resetAccessibility() {
     p.executableURL = URL(filePath: "/usr/bin/tccutil")
     p.arguments = ["reset", "Accessibility", aeroshiftAppId]
     try? p.run()
-    p.waitUntilExit()  // wait so TCC is clean before AXIsProcessTrustedWithOptions prompts
+    p.waitUntilExit()  // synchronous so TCC is clean before AXIsProcessTrustedWithOptions fires
 }
 
 protocol ReadableAttr: Sendable {
