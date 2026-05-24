@@ -4,10 +4,12 @@ source ./script/setup.sh
 
 build_version="0.0.0-SNAPSHOT"
 codesign_identity="aeroshift-codesign-certificate"
+allow_dirty=0
 while test $# -gt 0; do
     case $1 in
         --build-version) build_version="$2"; shift 2;;
         --codesign-identity) codesign_identity="$2"; shift 2;;
+        --allow-dirty) allow_dirty=1; shift ;;
         *) echo "Unknown option $1" > /dev/stderr; exit 1 ;;
     esac
 done
@@ -15,6 +17,10 @@ done
 if test "$codesign_identity" != "-" && ! security find-identity -v -p codesigning | grep -q "$codesign_identity"; then
     echo "warning: codesign identity '$codesign_identity' is unavailable. Falling back to ad-hoc signing." > /dev/stderr
     codesign_identity="-"
+fi
+
+if test $allow_dirty == 1; then
+    git diff HEAD > /tmp/aeroshift-allow-dirty.patch
 fi
 
 #############
@@ -25,7 +31,9 @@ fi
 ./build-shell-completion.sh
 
 ./generate.sh
-./script/check-uncommitted-files.sh
+if test $allow_dirty != 1; then
+    ./script/check-uncommitted-files.sh
+fi
 ./generate.sh --build-version "$build_version" --codesign-identity "$codesign_identity" --generate-git-hash
 
 swift build -c release --arch arm64 --arch x86_64 --product "$cli_name" -Xswiftc -warnings-as-errors # CLI
@@ -49,7 +57,11 @@ xcodebuild-pretty .release/xcodebuild.log clean build \
     -configuration "$xcode_configuration" \
     -derivedDataPath .xcode-build
 
-git checkout .
+git checkout HEAD -- .
+if test $allow_dirty == 1 && test -s /tmp/aeroshift-allow-dirty.patch; then
+    git apply /tmp/aeroshift-allow-dirty.patch
+    rm /tmp/aeroshift-allow-dirty.patch
+fi
 
 cp -r ".xcode-build/Build/Products/$xcode_configuration/$app_bundle_name.app" .release
 cp -r ".build/apple/Products/Release/$cli_name" .release
