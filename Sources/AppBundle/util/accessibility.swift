@@ -27,6 +27,8 @@ func retryTransientAxFailures<T>(
     return result
 }
 
+private let trustedBinaryMtimeKey = "aeroshift.trustedBinaryMtime"
+
 @MainActor
 func checkAccessibilityPermissions() {
     if AXIsProcessTrusted() { return }
