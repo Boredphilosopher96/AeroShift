@@ -4,16 +4,21 @@ source ./script/setup.sh
 
 build_version="0.0.0-SNAPSHOT"
 codesign_identity="aeroshift-codesign-certificate"
+is_codesign_identity_explicit=0
 while test $# -gt 0; do
     case $1 in
         --build-version) build_version="$2"; shift 2;;
-        --codesign-identity) codesign_identity="$2"; shift 2;;
+        --codesign-identity) codesign_identity="$2"; is_codesign_identity_explicit=1; shift 2;;
         *) echo "Unknown option $1" > /dev/stderr; exit 1 ;;
     esac
 done
 
 # Don't pass -v to find-identity. It hides self-signed certificates that aren't explicitly trusted, but codesign accepts them
 if test "$codesign_identity" != "-" && ! security find-identity -p codesigning | grep -qF "$codesign_identity"; then
+    if test $is_codesign_identity_explicit = 1; then
+        echo "codesign identity '$codesign_identity' is unavailable" > /dev/stderr
+        exit 1
+    fi
     echo "warning: codesign identity '$codesign_identity' is unavailable. Falling back to ad-hoc signing." > /dev/stderr
     echo "warning: macOS forgets the Accessibility permission of ad-hoc signed apps after every update." > /dev/stderr
     codesign_identity="-"
@@ -117,6 +122,11 @@ check-contains-hash ".release/$cli_name"
 
 codesign -v --strict ".release/$app_bundle_name.app"
 codesign -v ".release/$cli_name"
+
+if test "$codesign_identity" != "-" && ! codesign -d -r- ".release/$app_bundle_name.app" 2> /dev/null | grep -q "certificate"; then
+    echo "The signature isn't tied to the certificate. The Accessibility permission would be lost after the update" > /dev/stderr
+    exit 1
+fi
 
 ############
 ### PACK ###
