@@ -30,7 +30,7 @@ jobs:
   compat-build:
     strategy:
       matrix:
-        os: [macos-14, macos-15, macos-26]
+        os: [macos-15, macos-26]
     name: compat-build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     steps:

@@ -8,6 +8,7 @@ set -o pipefail # Any command failed in the pipe fails the whole pipe
 export antlr_version="4.13.1"
 export cli_name="aeroshift"
 export app_bundle_name="Aeroshift"
+export app_bundle_id="io.github.boredphilosopher96.aeroshift"
 export debug_app_bundle_name="Aeroshift-Debug"
 export debug_app_launcher_name="AeroshiftApp"
 export release_root_prefix="Aeroshift-v"
@@ -65,7 +66,12 @@ if /bin/test -z "${NUKE_PATH:-}"; then
     add-optional-dep-to-bin periphery # lint.sh
     add-optional-dep-to-bin brew # install-from-sources.sh
     add-optional-dep-to-bin git
-    add-optional-dep-to-bin swift
+    # The SDK comes with Xcode, that's why the compiler must also come with Xcode. Third-party toolchains (mise, swiftly) fail
+    # to compile against a newer SDK, and xcodebuild (release build) doesn't use them anyway
+    /bin/cat > ".deps/bin/swift" <<'EOF'
+#!/bin/bash
+exec /usr/bin/xcrun swift "$@"
+EOF
 
     export PATH="${PWD}/.deps/bin:/bin:/usr/bin"
     chmod +x .deps/bin/*

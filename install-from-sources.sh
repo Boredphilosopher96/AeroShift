@@ -20,16 +20,17 @@ export PATH
 brew list "$dev_cask_name" > /dev/null 2>&1 && brew uninstall "$dev_cask_name"
 brew list "$primary_cask_name" > /dev/null 2>&1 && brew uninstall "$primary_cask_name"
 
-brew_tap_owner_dir="$(printf '%s' "$homebrew_tap_owner" | tr '[:upper:]' '[:lower:]')"
-brew_tap_namespace="$(brew --repository)/Library/Taps/$brew_tap_owner_dir"
-brew_tap_root="$brew_tap_namespace/$homebrew_tap_repo_name"
+# Homebrew only installs casks from taps. Use a dedicated temporary tap to keep the tap with the released version intact
+local_tap_owner="aeroshift-local"
+brew_tap_root="$(brew --repository)/Library/Taps/$local_tap_owner/homebrew-build"
 cleanup-brew-tap() {
     rm -rf "$brew_tap_root"
+    rmdir "$(dirname "$brew_tap_root")" 2> /dev/null || true
 }
 trap cleanup-brew-tap EXIT
 
-rm -rf "$brew_tap_root"
+cleanup-brew-tap
 mkdir -p "$brew_tap_root/Casks"
 cp "./.release/$dev_cask_name.rb" "$brew_tap_root/Casks/$dev_cask_name.rb"
 
-HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask "$brew_tap_owner_dir/$homebrew_tap_name/$dev_cask_name"
+HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask "$local_tap_owner/build/$dev_cask_name"

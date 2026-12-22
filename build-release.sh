@@ -12,8 +12,10 @@ while test $# -gt 0; do
     esac
 done
 
-if test "$codesign_identity" != "-" && ! security find-identity -v -p codesigning | grep -q "$codesign_identity"; then
+# Don't pass -v to find-identity. It hides self-signed certificates that aren't explicitly trusted, but codesign accepts them
+if test "$codesign_identity" != "-" && ! security find-identity -p codesigning | grep -qF "$codesign_identity"; then
     echo "warning: codesign identity '$codesign_identity' is unavailable. Falling back to ad-hoc signing." > /dev/stderr
+    echo "warning: macOS forgets the Accessibility permission of ad-hoc signed apps after every update." > /dev/stderr
     codesign_identity="-"
 fi
 
@@ -26,9 +28,14 @@ fi
 
 ./generate.sh
 ./script/check-uncommitted-files.sh
-./generate.sh --build-version "$build_version" --codesign-identity "$codesign_identity" --generate-git-hash
+# Generated files must be reverted even if the build fails. It's safe because there were no uncommitted files
+trap 'git checkout --quiet .' EXIT
+# The app is signed separately after the build, because xcodebuild refuses to use self-signed certificates that aren't trusted
+./generate.sh --build-version "$build_version" --codesign-identity "-" --generate-git-hash
 
-swift build -c release --arch arm64 --arch x86_64 --product "$cli_name" -Xswiftc -warnings-as-errors # CLI
+cli_build_args=(-c release --arch arm64 --arch x86_64 --product "$cli_name" -Xswiftc -warnings-as-errors)
+swift build "${cli_build_args[@]}" # CLI
+cli_bin_path="$(swift build "${cli_build_args[@]}" --show-bin-path)" # The path depends on the Xcode version
 
 # todo: make xcodebuild use the same toolchain as swift
 # toolchain="$(plutil -extract CFBundleIdentifier raw ~/Library/Developer/Toolchains/swift-6.1-RELEASE.xctoolchain/Info.plist)"
@@ -49,16 +56,17 @@ xcodebuild-pretty .release/xcodebuild.log clean build \
     -configuration "$xcode_configuration" \
     -derivedDataPath .xcode-build
 
-git checkout .
+git checkout --quiet .
 
 cp -r ".xcode-build/Build/Products/$xcode_configuration/$app_bundle_name.app" .release
-cp -r ".build/apple/Products/Release/$cli_name" .release
+cp -r "$cli_bin_path/$cli_name" .release
 
-################
-### SIGN CLI ###
-################
+############
+### SIGN ###
+############
 
-codesign -s "$codesign_identity" ".release/$cli_name"
+codesign --force --sign "$codesign_identity" ".release/$cli_name"
+codesign --force --sign "$codesign_identity" --entitlements resources/Aeroshift.entitlements ".release/$app_bundle_name.app"
 
 ################
 ### VALIDATE ###
@@ -80,9 +88,9 @@ expected_layout=$(cat <<EOF
 EOF
 )
 
-if test "$expected_layout" != "$(find ".release/$app_bundle_name.app")"; then
+# The order of files returned by find is unspecified
+if ! diff <(sort <<< "$expected_layout") <(find ".release/$app_bundle_name.app" | sort); then
     echo "!!! Expect/Actual layout don't match !!!"
-    find ".release/$app_bundle_name.app"
     exit 1
 fi
 
@@ -107,7 +115,7 @@ check-universal-binary ".release/$cli_name"
 check-contains-hash ".release/$app_bundle_name.app/Contents/MacOS/$app_bundle_name"
 check-contains-hash ".release/$cli_name"
 
-codesign -v ".release/$app_bundle_name.app"
+codesign -v --strict ".release/$app_bundle_name.app"
 codesign -v ".release/$cli_name"
 
 ############
@@ -120,7 +128,8 @@ cp -r .shell-completion ".release/$release_root_prefix$build_version/shell-compl
 cd .release
     mkdir -p "$release_root_prefix$build_version/bin" && cp -r "$cli_name" "$release_root_prefix$build_version/bin"
     cp -r "$app_bundle_name.app" "$release_root_prefix$build_version"
-    zip -r "$release_root_prefix$build_version.zip" "$release_root_prefix$build_version"
+    rm -f "$release_root_prefix$build_version.zip"
+    zip -qry "$release_root_prefix$build_version.zip" "$release_root_prefix$build_version"
 cd -
 
 #################
