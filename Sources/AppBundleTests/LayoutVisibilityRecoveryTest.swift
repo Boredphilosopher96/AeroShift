@@ -20,6 +20,20 @@ final class LayoutVisibilityRecoveryTest: XCTestCase {
         assertEquals(rect.topLeftCorner, CGPoint(x: 1620, y: 880))
     }
 
+    func testWindowReopenedNextToTheHideCornerIsPulledBackIntoVisibleRect() async throws {
+        let workspace = focus.workspace
+        let window = TestWindow.new(
+            id: 1,
+            parent: workspace,
+            rect: Rect(topLeftX: 1919, topLeftY: 1075.5, width: 300, height: 200),
+        )
+
+        try await workspace.layoutWorkspace()
+
+        let rect = try await window.getAxRect().orDie()
+        assertEquals(rect.topLeftCorner, CGPoint(x: 1620, y: 880))
+    }
+
     func testFloatingWindowHiddenAtBottomLeftIsPulledBackIntoVisibleRect() async throws {
         let workspace = focus.workspace
         let window = TestWindow.new(

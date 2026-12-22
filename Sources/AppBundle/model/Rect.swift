@@ -59,7 +59,8 @@ extension Rect {
             visibleRect.height >= min(height, minVisibleSize)
     }
 
-    func isNearBottomHideCorner(outside bounds: Rect, tolerance: CGFloat = 4) -> Bool {
+    /// Apps that quit while they are hidden restore the hidden position on the next launch, and macOS shifts it by several points
+    func isNearBottomHideCorner(outside bounds: Rect, tolerance: CGFloat = 8) -> Bool {
         let isNearBottomRight = topLeftX >= bounds.maxX - tolerance && topLeftY >= bounds.maxY - tolerance
         let isNearBottomLeft = maxX <= bounds.minX + tolerance && topLeftY >= bounds.maxY - tolerance
         return !isEffectivelyVisible(in: bounds) && (isNearBottomRight || isNearBottomLeft)
