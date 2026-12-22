@@ -34,7 +34,8 @@ struct ReloadConfigCommand: Command {
                 configUrl = url
                 try await activateMode(activeMode)
                 syncStartAtLogin()
-                MessageModel.shared.message = nil
+                // Don't hide the error if we fallback to the default config because the user config is broken
+                if forceConfigUrl == nil { MessageModel.shared.message = nil }
             }
             result = true
         case .failure(let msg):

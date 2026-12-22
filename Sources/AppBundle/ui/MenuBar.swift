@@ -11,11 +11,15 @@ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it 
         Button("Copy to clipboard") { identification.copyToClipboard() }
             .keyboardShortcut("C", modifiers: .command)
         Divider()
+        if viewModel.isWaitingForPermission {
+            Button("Grant Accessibility Permission…") { OnboardingWindow.show(.permission) }
+            Divider()
+        }
         if let token: RunSessionGuard = .isServerEnabled {
             Text("Workspaces:")
             ForEach(viewModel.workspaces, id: \.name) { workspace in
                 Button {
-                    Task {
+                    _ = Task {
                         try await runLightSession(.menuBarButton, token) { _ = Workspace.get(byName: workspace.name).focusWorkspace() }
                     }
                 } label: {
@@ -35,13 +39,15 @@ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it 
         }
         Divider()
         Button(viewModel.isEnabled ? "Disable" : "Enable") {
-            Task {
+            _ = Task {
                 try await runLightSession(.menuBarButton, .forceRun) { () throws in
                     _ = try await EnableCommand(args: EnableCmdArgs(rawArgs: [], targetState: .toggle))
                         .run(.defaultEnv, .emptyStdin)
                 }
             }
-        }.keyboardShortcut("E", modifiers: .command)
+        }
+        .keyboardShortcut("E", modifiers: .command)
+        .disabled(viewModel.isWaitingForPermission)
         getExperimentalUISettingsMenu(viewModel: viewModel)
         openConfigButton()
         reloadConfigButton()
@@ -49,7 +55,9 @@ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it 
             requestAppTermination()
         }.keyboardShortcut("Q", modifiers: .command)
     } label: {
-        if viewModel.isEnabled {
+        if viewModel.isWaitingForPermission {
+            Image(systemName: "exclamationmark.triangle.fill")
+        } else if viewModel.isEnabled {
             MenuBarLabel().environmentObject(viewModel)
         } else {
             Image(systemName: "pause.circle.fill")
@@ -83,7 +91,7 @@ func openConfigButton(showShortcutGroup: Bool = false) -> some View {
 func reloadConfigButton(showShortcutGroup: Bool = false) -> some View {
     if let token: RunSessionGuard = .isServerEnabled {
         let button = Button("Reload config") {
-            Task {
+            _ = Task {
                 try await runLightSession(.menuBarButton, token) { _ = try await reloadConfig() }
             }
         }.keyboardShortcut("R", modifiers: .command)

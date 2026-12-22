@@ -20,11 +20,17 @@ final class TreeTopology: @unchecked Sendable {
     }
 
     func parents(of node: TreeNode) -> [NonLeafTreeNodeObject] {
-        parent(of: node).map { [$0] + parents(of: $0) } ?? []
+        var result: [NonLeafTreeNodeObject] = []
+        var current = parent(of: node)
+        while let cur = current {
+            result.append(cur)
+            current = parent(of: cur)
+        }
+        return result
     }
 
     func parentsWithSelf(of node: TreeNode) -> [TreeNode] {
-        parent(of: node).map { [node] + parentsWithSelf(of: $0) } ?? [node]
+        [node] + parents(of: node)
     }
 
     func leafWindows(in node: TreeNode) -> [Window] {
@@ -204,13 +210,15 @@ final class TreeTopology: @unchecked Sendable {
     @discardableResult
     func unbind(_ node: TreeNode) -> BindingData? {
         let result = unbindIfBound(node)
-        if let previousParent = result?.parent {
-            check(!children(of: previousParent).contains(node), "Previous parent still contains unbound child")
-            for child in children(of: previousParent) {
-                check(parent(of: child) === previousParent, "Previous parent's child does not point back to previous parent")
+        #if DEBUG
+            if let previousParent = result?.parent {
+                check(!children(of: previousParent).contains(node), "Previous parent still contains unbound child")
+                for child in children(of: previousParent) {
+                    check(parent(of: child) === previousParent, "Previous parent's child does not point back to previous parent")
+                }
+                assertLocalInvariants(afterMutating: node)
             }
-            assertLocalInvariants(afterMutating: node)
-        }
+        #endif
         return result
     }
 
@@ -221,12 +229,14 @@ final class TreeTopology: @unchecked Sendable {
     }
 
     func assertLocalInvariants(afterMutating node: TreeNode) {
-        if let parent = parent(of: node) {
-            check(children(of: parent).contains(node), "Parent does not contain child")
-        }
-        for child in children(of: node) {
-            check(parent(of: child) === node, "Child does not point back to parent")
-        }
+        #if DEBUG
+            if let parent = parent(of: node) {
+                check(children(of: parent).contains(node), "Parent does not contain child")
+            }
+            for child in children(of: node) {
+                check(parent(of: child) === node, "Child does not point back to parent")
+            }
+        #endif
     }
 
     private func visitLeafWindows(in node: TreeNode, result: inout [Window]) {
@@ -244,7 +254,9 @@ final class TreeTopology: @unchecked Sendable {
         let index = parent.topologyRemoveStorageChild(node) ?? dieT("Can't find child in its parent")
         check(parent.topologyRemoveStorageMruChild(node))
         node.topologySetStorageParent(nil)
-        node.unboundStacktrace = getStringStacktrace()
+        #if DEBUG
+            node.unboundStacktrace = getStringStacktrace()
+        #endif
 
         return BindingData(parent: parent, adaptiveWeight: node.topologyStorageAdaptiveWeight(), index: index)
     }

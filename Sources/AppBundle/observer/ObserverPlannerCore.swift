@@ -23,10 +23,13 @@ enum ObserverIngressEventKind: String, Sendable, CaseIterable {
     case screenParametersChanged
     case leftMouseUp
     case observerDegraded
+    /// The app was slow or hung. It's time to check whether it recovered
+    case appRecoveryProbe
 }
 
 struct LeftMouseUpContext: Sendable, Hashable, CustomStringConvertible {
     let monitorTopLeftCorner: CGPoint
+    var mouseLocation: CGPoint? = nil
 
     var description: String {
         "monitorTopLeftCorner=(\(monitorTopLeftCorner.x),\(monitorTopLeftCorner.y))"
@@ -143,7 +146,7 @@ struct ObserverPlannerCore: Sendable {
                 }
 
             case .axWindowDestroyed, .axWindowDeminiaturized, .axWindowMiniaturized, .didLaunchApplication,
-                 .didTerminateApplication:
+                 .didTerminateApplication, .appRecoveryProbe:
                 queueTrailingRefresh(event.pid, at: event.timestampNs, fallback: "\(event.kind.rawValue) missing pid")
                 if isLeftMouseButtonDown, let pid = event.pid {
                     uncertainPids.append(pid)

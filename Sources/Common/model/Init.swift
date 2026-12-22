@@ -7,9 +7,12 @@ public var terminationHandler: TerminationHandler { unsafe _terminationHandler }
 
 struct EmptyTerminationHandler: TerminationHandler {
     func beforeTermination() {}
+    func beforeCrashOnMainThread() {}
 }
 
 @MainActor
 public protocol TerminationHandler: Sendable {
     func beforeTermination() async throws
+    /// Must not wait for the main actor
+    func beforeCrashOnMainThread()
 }

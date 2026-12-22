@@ -16,65 +16,16 @@ func retryTransientAxFailures<T>(
     _ query: () -> AxQueryResult<T>,
 ) -> AxQueryResult<T> {
     precondition(attempts > 0)
-    var result = query()
-    for _ in 1 ..< attempts {
-        if !result.status.isTransientAxFailure {
-            return result
-        }
+    var attempt = 1
+    while true {
+        let start = DispatchTime.now().uptimeNanoseconds
+        let result = query()
+        // The app is hung if the request timed out. Retrying would only multiply the freeze
+        let isTimeout = AxAppHealth.isTimeout(tookNs: DispatchTime.now().uptimeNanoseconds - start)
+        if attempt >= attempts || isTimeout || !result.status.isTransientAxFailure { return result }
+        attempt += 1
         Thread.sleep(forTimeInterval: delay)
-        result = query()
     }
-    return result
-}
-
-private let trustedBinaryMtimeKey = "aeroshift.trustedBinaryMtime"
-
-@MainActor
-func checkAccessibilityPermissions() {
-    if AXIsProcessTrusted() {
-        saveCurrentBinaryMtime()
-        return
-    }
-    // App is not trusted. Before prompting, check if a stale TCC entry needs clearing.
-    //
-    // Ad-hoc signing keys each TCC grant to the binary hash. After an update the hash changes,
-    // leaving a stale entry that silently blocks re-prompting. Reset only when the binary
-    // actually changed since we were last trusted — this prevents unnecessary resets on every
-    // launch. We reset BEFORE calling AXIsProcessTrustedWithOptions so the app is always
-    // visible in System Preferences after the reset.
-    if binaryChangedSinceLastTrustedRun() {
-        resetAccessibility()  // synchronous — clears stale entry before the prompt fires
-    }
-    _ = AXIsProcessTrustedWithOptions([axTrustedCheckOptionPrompt: true] as CFDictionary)
-    terminateApp()
-}
-
-private func saveCurrentBinaryMtime() {
-    guard let mtime = executableMtime() else { return }
-    UserDefaults.standard.set(mtime, forKey: trustedBinaryMtimeKey)
-}
-
-private func binaryChangedSinceLastTrustedRun() -> Bool {
-    let saved = UserDefaults.standard.double(forKey: trustedBinaryMtimeKey)
-    guard saved != 0 else { return false }  // never been trusted — no stale entry to clear
-    guard let current = executableMtime() else { return false }
-    return current != saved
-}
-
-private func executableMtime() -> Double? {
-    guard let url = Bundle.main.executableURL,
-          let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-          let date = attrs[.modificationDate] as? Date
-    else { return nil }
-    return date.timeIntervalSince1970
-}
-
-private func resetAccessibility() {
-    let p = Process()
-    p.executableURL = URL(filePath: "/usr/bin/tccutil")
-    p.arguments = ["reset", "Accessibility", aeroshiftAppId]
-    try? p.run()
-    p.waitUntilExit()  // wait so TCC is clean before AXIsProcessTrustedWithOptions prompts
 }
 
 protocol ReadableAttr: Sendable {
@@ -295,11 +246,7 @@ enum Ax {
     )
     static let sizeAttr = WritableAttrImpl<CGSize>(
         key: kAXSizeAttribute,
-        getter: {
-            var raw: CGSize = .zero
-            check(unsafe AXValueGetValue($0 as! AXValue, .cgSize, &raw))
-            return raw
-        },
+        getter: { axValue($0, .cgSize, CGSize.zero) },
         setter: {
             var size = $0
             return unsafe AXValueCreate(.cgSize, &size) as CFTypeRef
@@ -307,11 +254,7 @@ enum Ax {
     )
     static let topLeftCornerAttr = WritableAttrImpl<CGPoint>(
         key: kAXPositionAttribute,
-        getter: {
-            var raw: CGPoint = .zero
-            check(unsafe AXValueGetValue($0 as! AXValue, .cgPoint, &raw))
-            return raw
-        },
+        getter: { axValue($0, .cgPoint, CGPoint.zero) },
         setter: {
             var size = $0
             return unsafe AXValueCreate(.cgPoint, &size) as CFTypeRef
@@ -389,15 +332,66 @@ private func windowOrNil(_ any: Any?) -> WindowIdAndAxUiElementMock? {
     }
 }
 
+struct AxWindowState: Sendable {
+    let rect: Rect?
+    let isFullscreen: Bool
+    let isMinimized: Bool
+}
+
+nonisolated(unsafe) private let axWindowStateAttrs: CFArray = [
+    kAXPositionAttribute,
+    kAXSizeAttribute,
+    Ax.isFullscreenAttr.key,
+    kAXMinimizedAttribute,
+] as CFArray
+
+/// AXUIElementCopyMultipleAttributeValues reports missing attributes as AXValue of type .axError
+private func axValue<T: BitwiseCopyable>(_ raw: AnyObject, _ type: AXValueType, _ initial: T) -> T? {
+    guard CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+    let value = raw as! AXValue
+    guard AXValueGetType(value) == type else { return nil }
+    var result = initial
+    return unsafe AXValueGetValue(value, type, &result) ? result : nil
+}
+
 extension AXUIElement: AxUiElementMock {
     func get<Attr: ReadableAttr>(_ attr: Attr) -> Attr.T? {
         let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
-        let result: AxQueryResult<Attr.T?> = retryTransientAxFailures {
+        return getWithStatus(attr).value
+    }
+
+    func getWithStatus<Attr: ReadableAttr>(_ attr: Attr) -> AxQueryResult<Attr.T?> {
+        axRead({
             var raw: AnyObject?
             let status = unsafe AXUIElementCopyAttributeValue(self, attr.key as CFString, &raw)
             return AxQueryResult(status: status, value: status == .success ? raw.flatMap(attr.getter) : nil)
-        }
+        }, fallback: nil)
+    }
+
+    /// Reads everything that the refresh session needs to know about the window in a single round trip
+    func getWindowState() -> AxWindowState? {
+        let state = signposter.beginInterval(#function, "axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
+        defer { signposter.endInterval(#function, state) }
+        let result: AxQueryResult<AxWindowState?> = axRead({
+            var raw: CFArray?
+            let status = unsafe AXUIElementCopyMultipleAttributeValues(self, axWindowStateAttrs, AXCopyMultipleAttributeOptions(), &raw)
+            guard status == .success, let values = raw as? [AnyObject], values.count == 4 else {
+                return AxQueryResult(status: status, value: nil)
+            }
+            let topLeft = axValue(values[0], .cgPoint, CGPoint.zero)
+            let size = axValue(values[1], .cgSize, CGSize.zero)
+            let rect: Rect? = if let topLeft, let size {
+                Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height)
+            } else {
+                nil
+            }
+            return AxQueryResult(status: status, value: AxWindowState(
+                rect: rect,
+                isFullscreen: values[2] as? Bool == true,
+                isMinimized: values[3] as? Bool == true,
+            ))
+        }, fallback: nil)
         return result.value
     }
 
@@ -412,12 +406,15 @@ extension AXUIElement: AxUiElementMock {
     func containingWindowId() -> CGWindowID? {
         let state = signposter.beginInterval(#function, "axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
-        let result: AxQueryResult<CGWindowID?> = retryTransientAxFailures {
+        return containingWindowIdWithStatus().value
+    }
+
+    func containingWindowIdWithStatus() -> AxQueryResult<CGWindowID?> {
+        axRead({
             var cgWindowId = CGWindowID()
             let status = unsafe _AXUIElementGetWindow(self, &cgWindowId)
             return AxQueryResult(status: status, value: status == .success ? cgWindowId : nil)
-        }
-        return result.value
+        }, fallback: nil)
     }
 
     var processIdentifier: pid_t? {
@@ -428,11 +425,11 @@ extension AXUIElement: AxUiElementMock {
 
 extension AXObserver {
     static func new(_ pid: pid_t, _ handler: AXObserverCallback) -> AXObserver? {
-        let result: AxQueryResult<AXObserver?> = retryTransientAxFailures {
+        let result: AxQueryResult<AXObserver?> = axRead({
             var observer: AXObserver? = nil
             let status = unsafe AXObserverCreate(pid, handler, &observer)
             return AxQueryResult(status: status, value: status == .success ? observer : nil)
-        }
+        }, fallback: nil)
         return result.value
     }
 }

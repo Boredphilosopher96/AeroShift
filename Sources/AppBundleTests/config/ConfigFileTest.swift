@@ -64,6 +64,23 @@ final class ConfigFileTest: XCTestCase {
         assertEquals(try String(contentsOf: target, encoding: .utf8), "config-version = 2\n")
     }
 
+    func testCreateInitialConfigFileIsWritableAndNeverOverwritten() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let source = root.appending(path: "default-config.toml")
+        let target = root.appending(path: "aeroshift.toml")
+        try "a = 1\n".write(to: source, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: source.path)
+
+        assertSucc(createInitialConfigFile(at: target, from: source))
+        assertTrue(FileManager.default.isWritableFile(atPath: target.path))
+
+        try "mine = true\n".write(to: target, atomically: true, encoding: .utf8)
+        assertSucc(createInitialConfigFile(at: target, from: source))
+        assertEquals(try String(contentsOf: target, encoding: .utf8), "mine = true\n")
+    }
+
     func testAerospaceFallbackLoadsWhenNoAeroshiftConfigExists() {
         let home = URL(filePath: "/tmp/home")
         let xdg = URL(filePath: "/tmp/xdg")

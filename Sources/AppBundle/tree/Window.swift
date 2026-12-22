@@ -38,10 +38,20 @@ open class Window: TreeNode, Hashable {
     @MainActor
     func nativeFocus() { die("Not implemented") }
     func getAxRect() async throws -> Rect? { die("Not implemented") }
+    @MainActor func getPossiblyCachedAxRect() async throws -> Rect? { try await getAxRect() }
+    /// Returns nil if the state is unknown
+    @MainActor var macosNativeState: MacosNativeWindowState? {
+        get async throws { MacosNativeWindowState(isFullscreen: try await isMacosFullscreen, isMinimized: try await isMacosMinimized) }
+    }
     func getCenter() async throws -> CGPoint? { try await getAxRect()?.center }
 
     @MainActor
     func setAxFrame(_ topLeft: CGPoint?, _ size: CGSize?) { die("Not implemented") }
+}
+
+struct MacosNativeWindowState {
+    let isFullscreen: Bool
+    let isMinimized: Bool
 }
 
 enum LayoutReason: Equatable {

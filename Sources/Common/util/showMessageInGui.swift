@@ -7,9 +7,15 @@ func showMessageInGui(filenameIfConsoleApp: String, title: String, message: Stri
         print(titleAndMessage)
     } else {
         let cachesDir = URL(filePath: "/tmp/io.github.boredphilosopher96.aeroshift/")
-        Result { try FileManager.default.createDirectory(at: cachesDir, withIntermediateDirectories: true) }.getOrDie()
+        // Don't die here. The function is called from 'die'
+        try? FileManager.default.createDirectory(at: cachesDir, withIntermediateDirectories: true)
         let file = cachesDir.appending(component: filenameIfConsoleApp)
-        Result { try (titleAndMessage + "\n").write(to: file, atomically: true, encoding: .utf8) }.getOrDie()
+        do {
+            try (titleAndMessage + "\n").write(to: file, atomically: true, encoding: .utf8)
+        } catch {
+            eprint(titleAndMessage)
+            return
+        }
 
         file.absoluteURL.open(with: URL(filePath: "/System/Applications/Utilities/Console.app"))
     }

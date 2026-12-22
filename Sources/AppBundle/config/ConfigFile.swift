@@ -17,7 +17,7 @@ func findCustomConfigUrl() -> ConfigFile {
 }
 
 func defaultXdgConfigHome() -> URL {
-    ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].map { URL(filePath: $0) }
+    ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]?.takeIf { !$0.isEmpty }.map { URL(filePath: $0) }
         ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/")
 }
 
@@ -55,6 +55,10 @@ func resolveCustomConfigUrl(
     return .noCustomConfigExists(initialConfigUrl)
 }
 
+func isFirstRun() -> Bool {
+    if case .noCustomConfigExists = findCustomConfigUrl() { true } else { false }
+}
+
 func initialAeroshiftConfigUrl(xdgConfigHome: URL) -> URL {
     xdgConfigHome.appending(path: "aeroshift").appending(path: "aeroshift.toml")
 }
@@ -67,7 +71,8 @@ func createInitialConfigFile(at target: URL, from source: URL = defaultConfigUrl
 
     do {
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try fm.copyItem(at: source, to: target)
+        // Don't use copyItem because it also copies permissions and extended attributes (e.g. com.apple.quarantine)
+        try Data(contentsOf: source).write(to: target, options: .withoutOverwriting)
         return .success(())
     } catch {
         if fm.fileExists(atPath: target.path) {

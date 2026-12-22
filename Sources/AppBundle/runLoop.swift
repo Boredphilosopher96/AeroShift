@@ -33,6 +33,49 @@ extension Thread {
             job.cancel()
         }
     }
+
+    /// Hung apps must not block the callers. Returns nil when the timeout expires. The body still runs to completion
+    func runInLoop<T: Sendable>(
+        timeoutMs: Int,
+        onLate: @Sendable @escaping () -> (),
+        _ body: @Sendable @escaping (RunLoopJob) throws -> T,
+    ) async throws -> T? {
+        try checkCancellation()
+        let job = RunLoopJob()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T?, any Error>) in
+                let once = OneShotContinuation(cont)
+                DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(timeoutMs)) {
+                    _ = once.resume(.success(nil))
+                }
+                self.runInLoopAsync(job: job, autoCheckCancelled: false) { job in
+                    let result: Result<T?, any Error> = Result {
+                        try job.checkCancellation()
+                        return try body(job)
+                    }
+                    if !once.resume(result) { onLate() }
+                }
+            }
+        } onCancel: {
+            job.cancel()
+        }
+    }
+}
+
+private final class OneShotContinuation<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cont: CheckedContinuation<T, any Error>?
+    init(_ cont: CheckedContinuation<T, any Error>) { self.cont = cont }
+
+    /// Returns false if it was already resumed
+    func resume(_ result: Result<T, any Error>) -> Bool {
+        let cont = lock.withLock {
+            defer { self.cont = nil }
+            return self.cont
+        }
+        cont?.resume(with: result)
+        return cont != nil
+    }
 }
 
 private final class RunLoopAction: NSObject, Sendable {

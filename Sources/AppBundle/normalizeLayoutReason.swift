@@ -1,19 +1,27 @@
+import AppKit
+import Common
+
+/// pid - normalize only windows of the specified app. nil means all apps
 @MainActor
-func normalizeLayoutReason() async throws {
-    for workspace in Workspace.all {
-        let windows: [Window] = workspace.allLeafWindowsRecursive
-        try await _normalizeLayoutReason(workspace: workspace, windows: windows)
+func normalizeLayoutReason(pid: pid_t? = nil) async throws {
+    func filterByPid(_ windows: [Window]) -> [Window] {
+        pid.map { pid in windows.filter { $0.app.pid == pid } } ?? windows
     }
-    try await _normalizeLayoutReason(workspace: focus.workspace, windows: macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self))
-    try await validateStillPopups()
+    for workspace in Workspace.all {
+        try await _normalizeLayoutReason(workspace: workspace, windows: filterByPid(workspace.allLeafWindowsRecursive))
+    }
+    try await _normalizeLayoutReason(workspace: focus.workspace, windows: filterByPid(macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self)))
+    try await validateStillPopups(pid: pid)
 }
 
 @MainActor
-private func validateStillPopups() async throws {
+private func validateStillPopups(pid: pid_t?) async throws {
     for node in macosPopupWindowsContainer.children {
         let popup = (node as! MacWindow)
+        if let pid, popup.app.pid != pid { continue }
         let windowLevel = getWindowLevel(for: popup.windowId)
         if try await popup.isWindowHeuristic(windowLevel) {
+            if !popup.isBound { continue } // Closed while we were waiting for the app
             try await popup.relayoutWindow(on: focus.workspace)
             try await tryOnWindowDetected(popup)
         }
@@ -23,8 +31,10 @@ private func validateStillPopups() async throws {
 @MainActor
 private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) async throws {
     for window in windows {
-        let isMacosFullscreen = try await window.isMacosFullscreen
-        let isMacosMinimized = try await (!isMacosFullscreen).andAsync { @MainActor @Sendable in try await window.isMacosMinimized }
+        guard let nativeState = try await window.macosNativeState else { continue }
+        if !window.isBound { continue } // Closed while we were waiting for the app
+        let isMacosFullscreen = nativeState.isFullscreen
+        let isMacosMinimized = !isMacosFullscreen && nativeState.isMinimized
         let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized &&
             !config.automaticallyUnhideMacosHiddenApps && window.macAppUnsafe.nsApp.isHidden
         switch window.layoutReason {

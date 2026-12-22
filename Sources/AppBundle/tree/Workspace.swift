@@ -1,7 +1,10 @@
 import AppKit
 import Common
 
-@MainActor private var workspaceNameToWorkspace: [String: Workspace] = [:]
+@MainActor private var workspaceNameToWorkspace: [String: Workspace] = [:] {
+    didSet { sortedWorkspacesCache = nil }
+}
+@MainActor private var sortedWorkspacesCache: [Workspace]? = nil
 
 @MainActor private var screenPointToPrevVisibleWorkspace: [CGPoint: String] = [:]
 @MainActor private var screenPointToVisibleWorkspace: [CGPoint: Workspace] = [:]
@@ -44,7 +47,10 @@ final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
     }
 
     @MainActor static var all: [Workspace] {
-        workspaceNameToWorkspace.values.sorted()
+        if let sortedWorkspacesCache { return sortedWorkspacesCache }
+        let result = workspaceNameToWorkspace.values.sorted()
+        sortedWorkspacesCache = result
+        return result
     }
 
     @MainActor static func get(byName name: String) -> Workspace {
@@ -85,11 +91,16 @@ final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
         for name in config.persistentWorkspaces {
             _ = get(byName: name) // Make sure that all persistent workspaces are "cached"
         }
-        workspaceNameToWorkspace = workspaceNameToWorkspace.filter { (_, workspace: Workspace) in
-            config.persistentWorkspaces.contains(workspace.name) ||
-                !workspace.isEffectivelyEmpty ||
-                workspace.isVisible ||
-                workspace.name == focus.workspace.name
+        let focusedWorkspaceName = focus.workspace.name
+        let unused = workspaceNameToWorkspace.filter { (_, workspace: Workspace) in
+            !workspace.isVisible &&
+                workspace.isEffectivelyEmpty &&
+                workspace.name != focusedWorkspaceName &&
+                !config.persistentWorkspaces.contains(workspace.name)
+        }
+        if unused.isEmpty { return }
+        for name in unused.keys {
+            workspaceNameToWorkspace.removeValue(forKey: name)
         }
     }
 
@@ -103,7 +114,7 @@ final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
 
 extension Workspace {
     @MainActor
-    var isVisible: Bool { visibleWorkspaceToScreenPoint.keys.contains(self) }
+    var isVisible: Bool { visibleWorkspaceToScreenPoint[self] != nil }
     @MainActor
     var workspaceMonitor: Monitor {
         forceAssignedMonitor

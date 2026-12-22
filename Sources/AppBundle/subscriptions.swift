@@ -5,7 +5,11 @@ import Network
 private struct Subscriber {
     let connection: NWConnection
     let events: Set<ServerEventType>
+    var pendingEventsCount = 0
 }
+
+/// Disconnect subscribers that don't read events. Otherwise, unsent events occupy more and more memory
+private let maxPendingEventsCount = 256
 
 @MainActor private var subscribers: [UniqueToken: Subscriber] = [:]
 
@@ -48,12 +52,20 @@ private let jsonEncoder: JSONEncoder = {
     return e
 }()
 
+@MainActor
 func broadcastEvent(_ event: ServerEvent) {
+    if subscribers.isEmpty { return }
     Task { @MainActor in
-        for (id, subscriber) in subscribers {
-            guard subscriber.events.contains(event.eventType) else { continue }
-            if await subscriber.connection.writeAtomic(event, jsonEncoder).error != nil {
-                _ = subscribers.removeValue(forKey: id)
+        for (id, subscriber) in subscribers where subscriber.events.contains(event.eventType) {
+            if subscriber.pendingEventsCount >= maxPendingEventsCount {
+                subscribers.removeValue(forKey: id)?.connection.cancel()
+                continue
+            }
+            subscribers[id]?.pendingEventsCount += 1
+            Task { @MainActor in // One slow subscriber must not block the others
+                let error = await subscriber.connection.writeAtomic(event, jsonEncoder).error
+                subscribers[id]?.pendingEventsCount -= 1
+                if error != nil { subscribers.removeValue(forKey: id) }
             }
         }
     }

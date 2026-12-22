@@ -69,7 +69,7 @@ extension Window {
     @MainActor
     fileprivate func layoutFloatingWindow(_ context: LayoutContext) async throws {
         let workspace = context.workspace
-        let windowRect = try await getAxRect() // Probably not idempotent
+        let windowRect = try await getPossiblyCachedAxRect() // Probably not idempotent
         let currentMonitor = windowRect?.center.monitorApproximation
         let workspaceRect = workspace.workspaceMonitor.visibleRect
         if let windowRect, windowRect.isNearBottomHideCorner(outside: workspaceRect) {

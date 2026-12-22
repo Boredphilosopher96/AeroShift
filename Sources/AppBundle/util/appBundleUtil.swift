@@ -9,6 +9,7 @@ let signposter = OSSignposter(subsystem: aeroshiftAppId, category: .pointsOfInte
 
 let myPid = NSRunningApplication.current.processIdentifier
 let lockScreenAppBundleId = "com.apple.loginwindow"
+private let terminationCleanupTimeout: Duration = .seconds(5)
 @MainActor private var terminationSignalSources: [DispatchSourceSignal] = []
 @MainActor private var appBundleTerminationCleanupTask: Task<(), Never>?
 @MainActor private var appBundleTerminationCleanupDidFinish = false
@@ -41,6 +42,15 @@ private struct AppServerTerminationHandler: TerminationHandler {
     func beforeTermination() async {
         await runAppBundleTerminationCleanup()
     }
+
+    func beforeCrashOnMainThread() {
+        if !AXIsProcessTrusted() { return }
+        for window in MacWindow.allWindows {
+            window.makeVisibleBeforeCrash()
+        }
+        // App threads process the requests independently of the main thread. Give them some time
+        Thread.sleep(forTimeInterval: 0.5)
+    }
 }
 
 @MainActor
@@ -56,8 +66,10 @@ private func startAppBundleTerminationCleanup() -> Task<(), Never>? {
 
     let task = Task { @MainActor in
         beginAppBundleTermination()
-        await discoverWindowsForTermination()
-        await makeAllWindowsVisibleAndRestoreSize()
+        if AXIsProcessTrusted() { // Otherwise, there is nothing to restore
+            await discoverWindowsForTermination()
+            await makeAllWindowsVisibleAndRestoreSize()
+        }
         await toggleReleaseServerIfDebug(.on)
         appBundleTerminationCleanupDidFinish = true
     }
@@ -73,9 +85,19 @@ public func applicationShouldTerminateAfterAppBundleCleanup(_ sender: NSApplicat
     let cleanupTask = startAppBundleTerminationCleanup()
     if !appKitTerminationReplyWasScheduled {
         appKitTerminationReplyWasScheduled = true
+        var isReplied = false
+        func replyOnce() {
+            if isReplied { return }
+            isReplied = true
+            sender.reply(toApplicationShouldTerminate: true)
+        }
         Task { @MainActor in
             await cleanupTask?.value
-            sender.reply(toApplicationShouldTerminate: true)
+            replyOnce()
+        }
+        Task { @MainActor in // Hung apps must not prevent Aeroshift from quitting
+            try? await Task.sleep(for: terminationCleanupTimeout)
+            replyOnce()
         }
     }
     return .terminateLater
@@ -117,8 +139,15 @@ private func discoverWindowsForTermination() async {
 
 @MainActor
 private func makeAllWindowsVisibleAndRestoreSize() async {
-    for window in MacWindow.allWindows {
-        await makeWindowVisibleAndRestoreSize(window)
+    // Process apps concurrently, because every app may be slow or even hung
+    await withTaskGroup(of: Void.self) { group in
+        for (_, windows) in MacWindow.allWindows.grouped(by: \.macApp.pid) {
+            group.addTask { @MainActor @Sendable in
+                for window in windows {
+                    await makeWindowVisibleAndRestoreSize(window)
+                }
+            }
+        }
     }
 }
 
@@ -167,12 +196,6 @@ func makeVisibleRestorationFrame(monitorVisibleRect: Rect, preferredSize: CGSize
 @MainActor
 public func requestAppTermination() {
     NSApplication.shared.terminate(nil)
-}
-
-@MainActor
-func terminateApp() -> Never {
-    requestAppTermination()
-    Darwin.exit(EXIT_SUCCESS)
 }
 
 extension String {
