@@ -185,7 +185,8 @@ enum LeftMouseUpRepairPlan: Equatable {
 func planLeftMouseUpRepair(_ context: LeftMouseUpContext?) -> LeftMouseUpRepairPlan {
     guard let context else { return .fullRefresh }
     let clickedMonitor = context.monitorTopLeftCorner.monitorApproximation
-    if clickedMonitor.activeWorkspace != focus.workspace {
+    let isAnotherMonitor = clickedMonitor.rect.topLeftCorner != focus.workspace.workspaceMonitor.rect.topLeftCorner
+    if isAnotherMonitor && clickedMonitor.activeWorkspace != focus.workspace {
         return .focusWorkspace(clickedMonitor.activeWorkspace.name)
     }
 

@@ -56,6 +56,8 @@ struct FrozenWorkspace: Sendable {
     }
     let monitors = monitors
     let topLeftCornerToMonitor = monitors.grouped { $0.rect.topLeftCorner }
+    let focusedWorkspace = focus.workspace
+    var prevRoots: [(workspace: Workspace, root: TilingContainer)] = []
 
     for frozenWorkspace in closedWindowsCache.workspaces {
         let workspace = Workspace.get(byName: frozenWorkspace.name)
@@ -69,18 +71,25 @@ struct FrozenWorkspace: Sendable {
             MacWindow.get(byId: frozenWindow.id)?.bindAsFloatingWindow(to: workspace)
         }
         let prevRoot = workspace.rootTilingContainer // Save prevRoot into a variable to avoid it being garbage collected earlier than needed
-        let potentialOrphans = prevRoot.allLeafWindowsRecursive
         prevRoot.unbindFromParent()
+        prevRoots.append((workspace, prevRoot))
         restoreTreeRecursive(frozenContainer: frozenWorkspace.rootTilingNode, parent: workspace, index: INDEX_BIND_LAST)
-        for window in (potentialOrphans - workspace.rootTilingContainer.allLeafWindowsRecursive) {
-            try await window.relayoutWindow(on: workspace, forceTile: true)
-        }
     }
 
     for monitor in closedWindowsCache.monitors {
         _ = topLeftCornerToMonitor[monitor.topLeftCorner]?
             .singleOrNil()?
             .setActiveWorkspace(Workspace.get(byName: monitor.visibleWorkspace))
+    }
+    // The user might have switched the workspace since the world was cached. A single window that disappears for a moment is
+    // enough to end up here, and it must not bring the user back
+    _ = focusedWorkspace.workspaceMonitor.setActiveWorkspace(focusedWorkspace)
+
+    // Suspension points must go last. Other sessions must not observe partially restored world
+    for (workspace, root) in prevRoots {
+        for window in root.allLeafWindowsRecursive { // Windows that are not presented in the cache
+            try await window.relayoutWindow(on: workspace, forceTile: true)
+        }
     }
     return true
 }
