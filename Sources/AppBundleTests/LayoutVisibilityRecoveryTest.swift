@@ -20,12 +20,23 @@ final class LayoutVisibilityRecoveryTest: XCTestCase {
         assertEquals(rect.topLeftCorner, CGPoint(x: 1620, y: 880))
     }
 
-    func testWindowReopenedNextToTheHideCornerIsPulledBackIntoVisibleRect() async throws {
+    // Real numbers: the requested position is y=1016, but macOS puts the windows here
+    func testWindowsReopenedWhereMacOsKeepsHiddenWindowsAreRecognized() {
+        let visibleRect = Rect(topLeftX: 0, topLeftY: 33, width: 1728, height: 984)
+        assertTrue(Rect(topLeftX: 1727, topLeftY: 965, width: 230, height: 408).isNearBottomHideCorner(outside: visibleRect))
+        assertTrue(Rect(topLeftX: 1727, topLeftY: 985, width: 1728, height: 984).isNearBottomHideCorner(outside: visibleRect))
+        assertTrue(Rect(topLeftX: -229, topLeftY: 965, width: 230, height: 408).isNearBottomHideCorner(outside: visibleRect))
+        // Placed by the user
+        XCTAssertFalse(Rect(topLeftX: 1680, topLeftY: 965, width: 230, height: 408).isNearBottomHideCorner(outside: visibleRect))
+        XCTAssertFalse(Rect(topLeftX: 1727, topLeftY: 500, width: 230, height: 408).isNearBottomHideCorner(outside: visibleRect))
+    }
+
+    func testReopenedOffscreenWindowIsPulledBackIntoVisibleRect() async throws {
         let workspace = focus.workspace
         let window = TestWindow.new(
             id: 1,
             parent: workspace,
-            rect: Rect(topLeftX: 1919, topLeftY: 1075.5, width: 300, height: 200),
+            rect: Rect(topLeftX: 1919, topLeftY: 1028, width: 300, height: 200),
         )
 
         try await workspace.layoutWorkspace()

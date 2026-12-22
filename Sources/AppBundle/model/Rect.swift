@@ -59,11 +59,14 @@ extension Rect {
             visibleRect.height >= min(height, minVisibleSize)
     }
 
-    /// Apps that quit while they are hidden restore the hidden position on the next launch, and macOS shifts it by several points
-    func isNearBottomHideCorner(outside bounds: Rect, tolerance: CGFloat = 8) -> Bool {
-        let isNearBottomRight = topLeftX >= bounds.maxX - tolerance && topLeftY >= bounds.maxY - tolerance
-        let isNearBottomLeft = maxX <= bounds.minX + tolerance && topLeftY >= bounds.maxY - tolerance
-        return !isEffectivelyVisible(in: bounds) && (isNearBottomRight || isNearBottomLeft)
+    /// Apps that quit while they are hidden restore the hidden position on the next launch.
+    /// macOS doesn't let windows go below the screen completely. It keeps the title bar (or the toolbar) above the bottom edge,
+    /// so hidden windows end up to ~50 points higher than requested
+    func isNearBottomHideCorner(outside bounds: Rect, tolerance: CGFloat = 4, bottomTolerance: CGFloat = 64) -> Bool {
+        let isNearBottom = topLeftY >= bounds.maxY - bottomTolerance
+        let isNearRight = topLeftX >= bounds.maxX - tolerance
+        let isNearLeft = maxX <= bounds.minX + tolerance
+        return !isEffectivelyVisible(in: bounds) && isNearBottom && (isNearRight || isNearLeft)
     }
 
     func topLeftConstrainedInside(_ bounds: Rect) -> CGPoint {
