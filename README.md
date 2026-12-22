@@ -7,9 +7,19 @@ Aeroshift is an unofficial fork of [AeroSpace](https://github.com/nikitabobko/Ae
 ## Install
 
 ```bash
-brew tap boredphilosopher96/aeroshift
-brew install --cask aeroshift
+brew install --cask boredphilosopher96/aeroshift/aeroshift
 ```
+
+Use the full name. Recent Homebrew versions refuse to load casks from third-party taps that you haven't explicitly trusted.
+If `brew upgrade` complains about an untrusted tap, run `brew trust boredphilosopher96/aeroshift` once.
+
+### First run
+
+1. Open Aeroshift. It asks for the Accessibility permission, which macOS requires to move windows of other apps.
+2. Turn on Aeroshift in System Settings -> Privacy & Security -> Accessibility. Aeroshift continues automatically, no restart needed.
+3. If you don't have a config yet, Aeroshift creates `~/.config/aeroshift/aeroshift.toml` and shows the default shortcuts.
+
+If the toggle is already on, but Aeroshift still asks for the permission (it may happen after an update), click "Ask Again" and turn it on again.
 
 ## Docs
 

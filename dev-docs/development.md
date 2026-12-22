@@ -18,6 +18,7 @@ If you struggle to build Aeroshift locally, you can also refer to [builds in thi
 1.  Install Xcode from App Store https://apps.apple.com/us/app/xcode/id497799835
 2.  Install [mise](https://mise.jdx.dev/) on your machine.
     Aeroshift keeps its repo-managed toolchain in `mise.toml`, so local contributors and GitHub Actions use the same tool versions.
+    The exception is Swift. The scripts always use the Swift compiler that comes with the selected Xcode.
 3.  From the repo root, install the repo toolchain with `mise install`.
     This installs the repo-managed Ruby, bundler, shell-completion generator, formatting/linting tools, and other CLI dependencies.
 4.  Run `mise run setup`.
@@ -35,6 +36,23 @@ If you only plan to build the debug version of Aeroshift, you can run it from th
     -   Name: `aeroshift-codesign-certificate`
     -   Identity Type: `Self-Signed Root`
     -   Certificate Type: `Code Signing`
+
+The certificate doesn't have to be trusted. If it doesn't exist, the build is ad-hoc signed.
+
+### Signing releases
+
+macOS ties the Accessibility permission to the code signature. An ad-hoc signature is different in every build, that's why
+users of ad-hoc signed releases have to grant the permission again after every update. A self-signed certificate is enough
+to avoid it, as long as all the releases are signed with the same certificate.
+
+1.  Create the certificate as described above
+2.  Export it with its private key from `Keychain Access.app` as `.p12`, and set a password. Keep a backup of the file
+3.  Add secrets to the GitHub repository (Settings -> Secrets and variables -> Actions):
+    -   `CODESIGN_P12_BASE64` - output of `base64 -i certificate.p12`
+    -   `CODESIGN_P12_PASSWORD` - the password
+
+`script/import-codesign-certificate.sh` imports the certificate in GitHub Actions. If the secrets aren't configured, the
+release is ad-hoc signed.
 
 ## 3. Entry point scripts
 

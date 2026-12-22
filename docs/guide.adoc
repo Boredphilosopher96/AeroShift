@@ -12,6 +12,14 @@ NOTE: Aeroshift is an unofficial fork of https://github.com/nikitabobko/AeroSpac
 [#installation]
 == Installation
 
+[#homebrew-installation]
+=== Homebrew
+
+[source,bash]
+----
+brew install --cask boredphilosopher96/aeroshift/aeroshift
+----
+
 [#release-installation]
 === Release artifact installation
 
@@ -54,9 +62,9 @@ xattr -d com.apple.quarantine /Applications/Aeroshift.app
 
 **Option 2** to resolve the problem
 
-. navigate in Finder to `/Applications/Aeroshift.app`
-. Right mouse click
-. Open (yes, it's that stupid)
+. Try to open `/Applications/Aeroshift.app`, and dismiss the message
+. Open System Settings -> Privacy & Security
+. Click "Open Anyway" next to the message about Aeroshift
 
 [#configuring-aeroshift]
 == Configuring Aeroshift
