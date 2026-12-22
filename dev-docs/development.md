@@ -45,14 +45,16 @@ macOS ties the Accessibility permission to the code signature. An ad-hoc signatu
 users of ad-hoc signed releases have to grant the permission again after every update. A self-signed certificate is enough
 to avoid it, as long as all the releases are signed with the same certificate.
 
-1.  Create the certificate as described above
-2.  Export it with its private key from `Keychain Access.app` as `.p12`, and set a password. Keep a backup of the file
-3.  Add secrets to the GitHub repository (Settings -> Secrets and variables -> Actions):
-    -   `CODESIGN_P12_BASE64` - output of `base64 -i certificate.p12`
-    -   `CODESIGN_P12_PASSWORD` - the password
+Run `./script/setup-release-signing.sh` once. It creates a separate certificate for the releases, saves a backup to
+`~/aeroshift-codesign.p12`, and adds secrets to the GitHub repository:
+-   `CODESIGN_P12_BASE64` - the certificate with its private key
+-   `CODESIGN_P12_PASSWORD` - the password of the certificate
+
+Keep the backup and the password in a safe place, and don't commit them. If the certificate is lost or replaced, all the
+users have to grant the permission again. To restore the secrets from the backup, run the script with `--force`.
 
 `script/import-codesign-certificate.sh` imports the certificate in GitHub Actions. If the secrets aren't configured, the
-release is ad-hoc signed.
+release is ad-hoc signed. If they are configured, but the certificate can't be used, the release fails.
 
 ## 3. Entry point scripts
 
