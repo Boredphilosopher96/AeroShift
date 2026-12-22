@@ -94,7 +94,57 @@ private let testMonitor = MonitorImpl(
     isMain: true,
 )
 
-var mainMonitor: Monitor {
+/// Querying NSScreen is slow (~40us per call), and a single session needs monitors hundreds of times
+@MainActor private var monitorsCache: MonitorsSnapshot? = nil
+@MainActor private var isMonitorsCacheObserverRegistered = false
+
+private struct MonitorsSnapshot {
+    let main: Monitor
+    let all: [Monitor]
+    let sorted: [Monitor]
+
+    init() {
+        let main = queryMainMonitor()
+        let all = isUnitTest
+            ? [testMonitor]
+            : NSScreen.screens.enumerated().map { $0.element.toMonitor(monitorAppKitNsScreenScreensId: $0.offset + 1) }
+        self.main = all.first(where: \.isMain) ?? main
+        self.all = all.isEmpty ? [main] : all
+        self.sorted = self.all.sortedBy([\.rect.minX, \.rect.minY])
+    }
+}
+
+/// Every session calls it to be robust against missed or late screen parameters notifications
+@MainActor func invalidateMonitorsCache() { monitorsCache = nil }
+
+private var monitorsSnapshot: MonitorsSnapshot {
+    if !Thread.isMainThread { return MonitorsSnapshot() }
+    // assumeIsolated requires Sendable result
+    nonisolated(unsafe) var result: MonitorsSnapshot? = nil
+    MainActor.assumeIsolated {
+        if let monitorsCache {
+            unsafe result = monitorsCache
+            return
+        }
+        if !isMonitorsCacheObserverRegistered {
+            isMonitorsCacheObserverRegistered = true
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: nil,
+            ) { _ in
+                if Thread.isMainThread { MainActor.assumeIsolated { invalidateMonitorsCache() } }
+            }
+        }
+        let new = MonitorsSnapshot()
+        monitorsCache = new
+        unsafe result = new
+    }
+    return unsafe result.orDie()
+}
+
+/// Uncached. NSScreen -> Monitor conversion itself depends on the main monitor
+func queryMainMonitor() -> Monitor {
     if isUnitTest { return testMonitor }
     let screens = NSScreen.screens
     // Fallback: If main screen can't be found (e.g., during display reconfiguration),
@@ -104,12 +154,7 @@ var mainMonitor: Monitor {
     return LazyMonitor(monitorAppKitNsScreenScreensId: screen.index + 1, isMain: true, screen.value)
 }
 
-var monitors: [Monitor] {
-    isUnitTest
-        ? [testMonitor]
-        : NSScreen.screens.enumerated().map { $0.element.toMonitor(monitorAppKitNsScreenScreensId: $0.offset + 1) }
-}
-
-var sortedMonitors: [Monitor] {
-    monitors.sortedBy([\.rect.minX, \.rect.minY])
-}
+var mainMonitor: Monitor { monitorsSnapshot.main }
+/// Never empty, because macOS may temporarily report no screens (e.g. during sleep, or display reconfiguration)
+var monitors: [Monitor] { monitorsSnapshot.all }
+var sortedMonitors: [Monitor] { monitorsSnapshot.sorted }

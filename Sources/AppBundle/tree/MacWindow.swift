@@ -86,6 +86,7 @@ final class MacWindow: Window {
         if MacWindow.allWindowsMap.removeValue(forKey: windowId) == nil {
             return
         }
+        forgetWindowLevel(for: windowId)
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
         let parent = unbindFromParent().parent
         let deadWindowWorkspace = parent.nodeWorkspace
@@ -113,9 +114,17 @@ final class MacWindow: Window {
     @MainActor override var isMacosFullscreen: Bool { get async throws { try await macApp.isMacosNativeFullscreen(windowId) == true } }
     @MainActor override var isMacosMinimized: Bool { get async throws { try await macApp.isMacosNativeMinimized(windowId) == true } }
 
+    @MainActor override var macosNativeState: MacosNativeWindowState? {
+        get async throws {
+            try await macApp.refreshWindowStatesIfStale()
+            return macApp.getCachedWindowState(windowId).map { .init(isFullscreen: $0.isFullscreen, isMinimized: $0.isMinimized) }
+        }
+    }
+
     @MainActor
     override func nativeFocus() {
         runAppBundleWindowMutation {
+            nativeFocusWasRequested(windowId)
             macApp.nativeFocus(windowId)
         }
     }
@@ -132,7 +141,7 @@ final class MacWindow: Window {
             guard let nodeMonitor else { return }
             // Don't accidentally override prevUnhiddenEmulationPosition in case of subsequent `hideInCorner` calls
             if !isHiddenInCorner {
-                guard let windowRect = try await getAxRect() else { return }
+                guard let windowRect = try await getPossiblyCachedAxRect() else { return }
                 // Check for isHiddenInCorner for the second time because of the suspension point above
                 if !isHiddenInCorner {
                     let topLeftCorner = windowRect.topLeftCorner
@@ -145,7 +154,7 @@ final class MacWindow: Window {
             let p: CGPoint
             switch corner {
                 case .bottomLeftCorner:
-                    guard let s = try await getAxSize() else { fallthrough }
+                    guard let s = try await getPossiblyCachedAxRect()?.size else { fallthrough }
                     // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
                     // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
                     let onePixelOffset = macApp.appId == .zoom ? .zero : CGPoint(x: 1, y: -1)
@@ -212,6 +221,19 @@ final class MacWindow: Window {
     override func getAxRect() async throws -> Rect? {
         try await macApp.getAxRect(windowId)
     }
+
+    @MainActor
+    override func getPossiblyCachedAxRect() async throws -> Rect? {
+        try await macApp.getPossiblyCachedAxRect(windowId)
+    }
+
+    /// Must not wait for the main actor. See TerminationHandler.beforeCrashOnMainThread
+    @MainActor
+    func makeVisibleBeforeCrash() {
+        guard isHiddenInCorner, let visibleRect = nodeMonitor?.visibleRect else { return }
+        let (topLeft, size) = makeVisibleRestorationFrame(monitorVisibleRect: visibleRect, preferredSize: lastFloatingSize)
+        macApp.setAxFrame(windowId, topLeft, size)
+    }
 }
 
 extension Window {
@@ -220,6 +242,8 @@ extension Window {
         let data = forceTile
             ? unbindAndGetBindingDataForNewTilingWindow(workspace, window: self)
             : try await unbindAndGetBindingDataForNewWindow(self.asMacWindow().windowId, self.asMacWindow().macApp, workspace, window: self)
+        // The window might be closed while we were waiting for the app
+        if !forceTile && MacWindow.allWindowsMap[windowId] !== self { return }
         bind(to: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
     }
 }
@@ -238,7 +262,7 @@ private func unbindAndGetBindingDataForNewWindow(_ windowId: UInt32, _ macApp: M
 // The function is private because it's unsafe. It leaves the window in unbound state
 @MainActor
 private func unbindAndGetBindingDataForNewTilingWindow(_ workspace: Workspace, window: Window?) -> BindingData {
-    window?.unbindFromParent() // It's important to unbind to get correct data from below
+    if let window, window.isBound { window.unbindFromParent() } // It's important to unbind to get correct data from below
     let mruWindow = workspace.mostRecentWindowRecursive
     if let mruWindow, let tilingParent = mruWindow.parent as? TilingContainer {
         return BindingData(

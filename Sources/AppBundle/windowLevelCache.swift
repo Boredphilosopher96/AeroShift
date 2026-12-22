@@ -8,22 +8,25 @@ private var cache: [UInt32: MacOsWindowLevel] = [:]
 func getWindowLevel(for windowId: UInt32) -> MacOsWindowLevel? {
     if let existing = cache[windowId] { return existing }
 
-    var result: [UInt32: MacOsWindowLevel] = [:]
-    let options = CGWindowListOption(arrayLiteral: .excludeDesktopElements, .optionOnScreenOnly)
-    guard let cfArray = CGWindowListCopyWindowInfo(options, CGWindowID(0)) as? [CFDictionary] else { return nil }
-    for elem in cfArray {
-        let dict = elem as NSDictionary
+    // Query only the requested window. Listing all windows is ~20 times slower, and off-screen windows are never cached
+    guard let info = getWindowServerInfo(windowId), info[kCGWindowIsOnscreen] as? Bool == true else { return nil }
+    guard let layer = (info[kCGWindowLayer] as? NSNumber)?.intValue else { return nil }
+    let result = MacOsWindowLevel.new(windowLevel: layer)
+    cache[windowId] = result
+    return result
+}
 
-        guard let _windowLayer = dict[kCGWindowLayer] else { continue }
-        let windowLayer = ((_windowLayer as! CFNumber) as NSNumber).intValue
+@MainActor
+func forgetWindowLevel(for windowId: UInt32) { cache.removeValue(forKey: windowId) }
 
-        guard let _windowId = dict[kCGWindowNumber] else { continue }
-        let windowId = ((_windowId as! CFNumber) as NSNumber).uint32Value
+/// Unlike AX requests, it doesn't depend on whether the app is responsive
+func doesWindowExistInWindowServer(_ windowId: UInt32) -> Bool { getWindowServerInfo(windowId) != nil }
 
-        result[windowId] = .new(windowLevel: windowLayer)
-    }
-    cache = result
-    return result[windowId]
+private func getWindowServerInfo(_ windowId: UInt32) -> NSDictionary? {
+    // The array must contain raw window ids instead of CFNumbers
+    var ids: [UnsafeRawPointer?] = unsafe [UnsafeRawPointer(bitPattern: UInt(windowId))]
+    guard let array = unsafe CFArrayCreate(nil, &ids, 1, nil) else { return nil }
+    return (CGWindowListCreateDescriptionFromArray(array) as? [NSDictionary])?.first
 }
 
 enum MacOsWindowLevel: Sendable, Equatable {

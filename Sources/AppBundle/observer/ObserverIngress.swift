@@ -40,6 +40,7 @@ enum ObserverIngress {
         }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
+            MainActor.assumeIsolated { nativeFocusTrackerDidClick() }
             publish(kind: .leftMouseUp, pid: nil, windowId: nil)
         }
     }
@@ -51,9 +52,11 @@ enum ObserverIngress {
         timestampNs: UInt64 = DispatchTime.now().uptimeNanoseconds,
     ) {
         let mouseStateAtEventTime = kind == .leftMouseUp ? false : isLeftMouseButtonDown
-        let leftMouseUpContext = kind == .leftMouseUp
-            ? LeftMouseUpContext(monitorTopLeftCorner: mouseLocation.monitorApproximation.rect.topLeftCorner)
-            : nil
+        let leftMouseUpContext: LeftMouseUpContext? = if kind == .leftMouseUp {
+            newLeftMouseUpContext(mouseLocation)
+        } else {
+            nil
+        }
         ObserverPlanner.shared.publish(
             .init(
                 kind: kind,
@@ -64,6 +67,10 @@ enum ObserverIngress {
                 leftMouseUpContext: leftMouseUpContext,
             ),
         )
+    }
+
+    private static func newLeftMouseUpContext(_ location: CGPoint) -> LeftMouseUpContext {
+        LeftMouseUpContext(monitorTopLeftCorner: location.monitorApproximation.rect.topLeftCorner, mouseLocation: location)
     }
 
     static func publishRegistrationResult(
@@ -102,6 +109,7 @@ enum ObserverIngress {
         }
         guard let kind else { return }
         let pid = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+        if pid != nil { MainActor.assumeIsolated { invalidateRunningAppsCache() } } // The observers are registered on the main queue
         publish(kind: kind, pid: pid, windowId: nil)
     }
 }
@@ -115,10 +123,12 @@ private func observerIngressWindowLifecycleCallback(_: AXObserver, ax: AXUIEleme
 }
 
 private func observerIngressWindowMovedCallback(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
+    axAppGeometryDidChange()
     ObserverIngress.publish(kind: notif.asObserverIngressEventKind().orDie(), pid: ax.processIdentifier, windowId: ax.containingWindowId())
 }
 
 private func observerIngressWindowResizedCallback(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
+    axAppGeometryDidChange()
     ObserverIngress.publish(kind: notif.asObserverIngressEventKind().orDie(), pid: ax.processIdentifier, windowId: ax.containingWindowId())
 }
 

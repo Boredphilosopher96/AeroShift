@@ -16,10 +16,10 @@ final class AxSubscription {
 
     private func subscribe(_ key: String) throws -> Bool {
         axThreadToken.checkEquals(axTaskLocalAppThreadToken)
-        let result: AxQueryResult<Bool> = retryTransientAxFailures {
+        let result: AxQueryResult<Bool> = axRead({
             let status = AXObserverAddNotification(obs, ax, key as CFString, nil)
             return AxQueryResult(status: status, value: status == .success)
-        }
+        }, fallback: false)
         if result.value {
             notifKeys.insert(key)
             return true

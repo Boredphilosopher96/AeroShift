@@ -55,14 +55,23 @@ public func dieT<T>(
         )
     }
     if !recursionDetectorDuringTermination {
-        let semaphore = DispatchSemaphore(value: 0)
-        Task {
-            defer { semaphore.signal() }
-            try await $recursionDetectorDuringTermination.withValue(true) {
-                try await terminationHandler.beforeTermination()
+        if thread.isMainThread {
+            // The main thread must not wait for main actor tasks, otherwise the app hangs forever instead of crashing
+            MainActor.assumeIsolated {
+                $recursionDetectorDuringTermination.withValue(true) {
+                    terminationHandler.beforeCrashOnMainThread()
+                }
             }
+        } else {
+            let semaphore = DispatchSemaphore(value: 0)
+            Task {
+                defer { semaphore.signal() }
+                await $recursionDetectorDuringTermination.withValue(true) {
+                    _ = await Result { try await terminationHandler.beforeTermination() }
+                }
+            }
+            _ = semaphore.wait(timeout: .now() + 5) // The main thread might be blocked
         }
-        semaphore.wait()
     }
     fatalError("\n" + message)
 }
@@ -132,7 +141,7 @@ public func check(
     }
 }
 
-public var isUnitTest: Bool { NSClassFromString("XCTestCase") != nil }
+public let isUnitTest: Bool = NSClassFromString("XCTestCase") != nil
 
 extension CaseIterable where Self: RawRepresentable, RawValue == String {
     public static var cliArgsCases: [String] { allCases.map(\.rawValue) }

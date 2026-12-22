@@ -13,11 +13,24 @@ public final class SecureInputPanel: NSPanelHud {
         super.init()
     }
 
+    /// Avoids creating the panel until it's needed for the first time
+    @MainActor
+    static func refreshIfNeeded() {
+        if shouldBeVisible || isCreated && shared.isVisible {
+            shared.refresh()
+        }
+    }
+
+    @MainActor private static var isCreated = false
+    @MainActor private static var shouldBeVisible: Bool {
+        guard let activeMode, TrayMenuModel.shared.isEnabled else { return false }
+        return config.modes[activeMode]?.bindings.isEmpty == false && IsSecureEventInputEnabled()
+    }
+
     @MainActor
     public func refresh() {
-        if let activeMode, TrayMenuModel.shared.isEnabled &&
-            config.modes[activeMode]?.bindings.isEmpty == false && IsSecureEventInputEnabled()
-        {
+        SecureInputPanel.isCreated = true
+        if SecureInputPanel.shouldBeVisible {
             if isVisible { return }
             self.contentView?.subviews.removeAll()
             hostingView = NSHostingView(rootView: SecureInputView())

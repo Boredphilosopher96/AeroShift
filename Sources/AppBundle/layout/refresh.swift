@@ -4,6 +4,8 @@ import Common
 @MainActor
 private var activeRefreshTask: Task<(), any Error>? = nil
 @MainActor
+private var activeRefreshId: UniqueToken? = nil
+@MainActor
 private var isAppBundleTerminating = false
 
 @MainActor
@@ -13,7 +15,15 @@ func scheduleCancellableCompleteRefreshSession(
 ) {
     runIfAppBundleIsActive {
         activeRefreshTask?.cancel()
+        let id = UniqueToken()
+        activeRefreshId = id
         activeRefreshTask = Task { @MainActor in
+            defer {
+                if activeRefreshId == id { // Don't touch the newer task
+                    activeRefreshTask = nil
+                    activeRefreshId = nil
+                }
+            }
             try checkCancellation()
             await runHeavyCompleteRefreshSession(
                 event,
@@ -33,14 +43,13 @@ func runHeavyCompleteRefreshSession(
 ) async {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
-    if !TrayMenuModel.shared.isEnabled { return }
+    if !TrayMenuModel.shared.isEnabled || !isAccessibilityPermissionStillGranted() { return }
+    invalidateMonitorsCache()
     let res = await Result {
         try await runIfAppBundleIsActive {
             try await $refreshSessionEvent.withValue(event) {
                 try await $_isStartup.withValue(event.isStartup) {
-                    let nativeFocused = try await getNativeFocusedWindow()
-                    if let nativeFocused { try await debugWindowsIfRecording(nativeFocused) }
-                    updateFocusCache(nativeFocused)
+                    try await syncFocusFromMacOs()
 
                     if shouldLayoutWorkspaces && optimisticallyPreLayoutWorkspaces { try await layoutWorkspaces() }
 
@@ -52,7 +61,7 @@ func runHeavyCompleteRefreshSession(
                     }
 
                     updateTrayText()
-                    SecureInputPanel.shared.refresh()
+                    SecureInputPanel.refreshIfNeeded()
                     try await normalizeLayoutReason()
                     if shouldLayoutWorkspaces { try await layoutWorkspaces() }
                 }
@@ -72,18 +81,28 @@ func runLightSession<T>(
     _: RunSessionGuard,
     scheduleFollowupRefresh: Bool = true,
     normalizeLayoutAfterBody: Bool = false,
+    normalizeOnlyPid: pid_t? = nil,
     body: @MainActor () async throws -> T,
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     try throwIfAppBundleIsTerminating()
+    if !isAccessibilityPermissionStillGranted() { throw CancellationError() }
+    invalidateMonitorsCache()
+    let didInterruptRefresh = activeRefreshTask != nil
     activeRefreshTask?.cancel() // Give priority to runSession
     activeRefreshTask = nil
+    activeRefreshId = nil
+    var isFollowupScheduled = false
+    defer {
+        // Interrupted refresh must be eventually completed, otherwise the updates it was supposed to process are lost
+        if didInterruptRefresh && !isFollowupScheduled && activeRefreshTask == nil {
+            scheduleCancellableCompleteRefreshSession(event)
+        }
+    }
     return try await $refreshSessionEvent.withValue(event) {
         try await $_isStartup.withValue(event.isStartup) {
-            let nativeFocused = try await getNativeFocusedWindow()
-            if let nativeFocused { try await debugWindowsIfRecording(nativeFocused) }
-            updateFocusCache(nativeFocused)
+            try await syncFocusFromMacOs()
             let focusBefore = focus.windowOrNil
 
             refreshModel()
@@ -94,9 +113,9 @@ func runLightSession<T>(
                 let focusAfter = focus.windowOrNil
 
                 updateTrayText()
-                SecureInputPanel.shared.refresh()
+                SecureInputPanel.refreshIfNeeded()
                 if normalizeLayoutAfterBody {
-                    try await normalizeLayoutReason()
+                    try await normalizeLayoutReason(pid: normalizeOnlyPid)
                 }
                 try await layoutWorkspaces()
                 if focusBefore != focusAfter {
@@ -104,6 +123,7 @@ func runLightSession<T>(
                 }
                 if scheduleFollowupRefresh {
                     scheduleCancellableCompleteRefreshSession(event)
+                    isFollowupScheduled = true
                 }
             }
         }
@@ -168,19 +188,10 @@ func resetAppBundleTerminationForTests() {
 
 struct RunSessionGuard: Sendable {
     @MainActor
-    static var isServerEnabled: RunSessionGuard? { TrayMenuModel.shared.isEnabled ? forceRun : nil }
+    static var isServerEnabled: RunSessionGuard? { TrayMenuModel.shared.isEnabled && !TrayMenuModel.shared.isWaitingForPermission ? forceRun : nil }
     @MainActor
     static func isServerEnabled(orIsEnableCommand command: (any Command)?) -> RunSessionGuard? {
         command is EnableCommand ? .forceRun : .isServerEnabled
-    }
-    @MainActor
-    static func checkServerIsEnabledOrDie(
-        file: StaticString = #fileID,
-        line: Int = #line,
-        column: Int = #column,
-        function: String = #function,
-    ) -> RunSessionGuard {
-        .isServerEnabled ?? dieT("server is disabled", file: file, line: line, column: column, function: function)
     }
     static let forceRun = RunSessionGuard()
     private init() {}

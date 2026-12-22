@@ -305,7 +305,7 @@ extension ObserverIngressEventKind {
             case .axWindowCreated, .axFocusedWindowChanged, .axWindowDestroyed,
                  .axWindowDeminiaturized, .axWindowMiniaturized, .didLaunchApplication,
                  .didActivateApplication, .didUnhideApplication, .didTerminateApplication,
-                 .observerDegraded:
+                 .observerDegraded, .appRecoveryProbe:
                 true
             case .axWindowMoved, .axWindowResized, .didHideApplication, .activeSpaceDidChange,
                  .screenParametersChanged, .leftMouseUp:

@@ -25,7 +25,13 @@ func readConfig(forceConfigUrl: URL? = nil) -> Result<(Config, URL), String> {
                 return .failure(msg)
         }
     }
-    let (parsedConfig, errors) = (try? String(contentsOf: configUrl, encoding: .utf8)).map { parseConfig($0) } ?? (defaultConfig, [])
+    let rawConfig: String
+    do {
+        rawConfig = try String(contentsOf: configUrl, encoding: .utf8)
+    } catch {
+        return .failure("Failed to read \(configUrl.absoluteURL.path)\n\n\(error.localizedDescription)")
+    }
+    let (parsedConfig, errors) = parseConfig(rawConfig)
 
     if errors.isEmpty {
         return .success((parsedConfig, configUrl))

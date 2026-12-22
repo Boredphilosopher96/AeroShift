@@ -13,6 +13,10 @@ import Foundation
                 interceptTermination(SIGINT)
                 interceptTermination(SIGTERM)
             }
+            initAxMessagingTimeout()
+            // Must be the first thing to do. Config registers hotkeys, but it's impossible to handle them without the permission
+            let didShowOnboarding = await waitForAccessibilityPermission()
+            let isFirstRun = AppBundle.isFirstRun()
             if try await !reloadConfig() {
                 var out = ""
                 check(
@@ -26,7 +30,6 @@ import Foundation
                 )
             }
 
-            checkAccessibilityPermissions()
             startUnixSocketServer()
             GlobalObserver.initObserver()
             Workspace.garbageCollectUnusedWorkspaces() // init workspaces
@@ -42,13 +45,15 @@ import Foundation
                 smartLayoutAtStartup()
                 _ = try await config.afterStartupCommand.runCmdSeq(.defaultEnv, .emptyStdin)
             }
+            if isFirstRun {
+                OnboardingWindow.show(.ready)
+            } else if didShowOnboarding {
+                OnboardingWindow.close()
+            }
         } catch is CancellationError {
             // Task was cancelled during startup — this is expected when the app terminates early
         } catch {
-            // Use fatalError directly: die() semaphore-waits for window cleanup, but calling
-            // it from the main actor deadlocks (main thread blocked, @MainActor hop never fires).
-            // There are no managed windows at startup, so cleanup is a no-op anyway.
-            fatalError("Aeroshift startup failed unexpectedly: \(error)")
+            die("Aeroshift startup failed unexpectedly: \(error)")
         }
     }
 }
